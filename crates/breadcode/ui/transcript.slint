@@ -242,7 +242,7 @@ export component Transcript inherits Rectangle {
     }
     public function page(by: float) {
         list.content-y = clamp(list.content-y - by * list.visible-height, root.end, 0px);
-        root.stick = list.content-y <= root.end + 40px;
+        root.stick = list.content-y <= root.end + 1px;
     }
 
     list := ListView {
@@ -250,7 +250,9 @@ export component Transcript inherits Rectangle {
         width: min(parent.width - 16px, 960px);
         changed content-height => { if root.stick { self.content-y = root.end; } }
         changed visible-height => { if root.stick { self.content-y = root.end; } }
-        scrolled => { root.stick = self.content-y <= root.end + 40px; }
+        // Watch the position itself: wheel scrolling animates it over several
+        // frames, so checking only the wheel event races against the animation.
+        changed content-y => { root.stick = self.content-y <= root.end + 1px; }
         for row in root.rows: Line {
             width: list.visible-width;
             data: row;

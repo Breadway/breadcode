@@ -587,6 +587,138 @@ pub fn rows(session: &Session, show: &Show, names: &dyn Fn(&Value) -> String) ->
     rows
 }
 
+/// One file changed by the session's tools.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub patch: String,
+}
+
+/// Every file the session's tools changed, in the order first changed.
+pub fn changed_files(session: &Session) -> Vec<FileChange> {
+    let mut out: Vec<FileChange> = Vec::new();
+    for message in &session.messages {
+        let id = text(&message["id"]);
+        if session.reverted.as_deref().is_some_and(|from| id >= from) {
+            break;
+        }
+        if message["type"] != "assistant" {
+            continue;
+        }
+        for part in message["content"].as_array().into_iter().flatten() {
+            if part["type"] != "tool" || !matches!(text(&part["name"]), "edit" | "write" | "patch")
+            {
+                continue;
+            }
+            let state = &part["state"];
+            if matches!(text(&state["status"]), "error" | "rejected") {
+                continue;
+            }
+            let meta: Vec<Value> = state["metadata"]["files"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            if !meta.is_empty() {
+                for f in meta {
+                    let Some(path) = f["file"].as_str() else {
+                        continue;
+                    };
+                    let patch = text(&f["patch"]).to_owned();
+                    let additions = f["additions"].as_u64().unwrap_or_else(|| {
+                        patch
+                            .lines()
+                            .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+                            .count() as u64
+                    });
+                    let deletions = f["deletions"].as_u64().unwrap_or_else(|| {
+                        patch
+                            .lines()
+                            .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+                            .count() as u64
+                    });
+                    add_change(&mut out, path, additions, deletions, &patch);
+                }
+                continue;
+            }
+            let input = &state["input"];
+            let name = text(&part["name"]);
+            let path = input["path"]
+                .as_str()
+                .or_else(|| input["filePath"].as_str())
+                .unwrap_or_default();
+            if path.is_empty() {
+                continue;
+            }
+            let patch = match name {
+                "write" => {
+                    let lines: Vec<&str> = text(&input["content"]).lines().collect();
+                    format!(
+                        "@@ -0,0 +1,{} @@\n{}",
+                        lines.len(),
+                        lines
+                            .iter()
+                            .map(|l| format!("+{l}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    )
+                }
+                "edit" => {
+                    let old = text(&input["oldString"]);
+                    let new = text(&input["newString"]);
+                    format!(
+                        "@@\n{}",
+                        [
+                            old.lines()
+                                .map(|l| format!("-{l}"))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                            new.lines()
+                                .map(|l| format!("+{l}"))
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        ]
+                        .join("\n")
+                    )
+                }
+                _ => String::new(),
+            };
+            let additions = patch
+                .lines()
+                .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+                .count() as u64;
+            let deletions = patch
+                .lines()
+                .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+                .count() as u64;
+            add_change(&mut out, path, additions, deletions, &patch);
+        }
+    }
+    out
+}
+
+fn add_change(out: &mut Vec<FileChange>, path: &str, additions: u64, deletions: u64, patch: &str) {
+    match out.iter_mut().find(|c| c.path == path) {
+        Some(have) => {
+            have.additions += additions;
+            have.deletions += deletions;
+            if !patch.is_empty() {
+                if !have.patch.is_empty() {
+                    have.patch.push('\n');
+                }
+                have.patch.push_str(patch);
+            }
+        }
+        None => out.push(FileChange {
+            path: path.to_owned(),
+            additions,
+            deletions,
+            patch: patch.to_owned(),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,5 +797,22 @@ mod tests {
             (shown.title.as_str(), shown.text.as_str()),
             ("sleep 1 > x", "all done")
         );
+    }
+
+    #[test]
+    fn changed_files_combine_repeated_edits_and_skip_failures() {
+        let mut s = Session::new("ses_1");
+        s.messages = vec![json!({"id": "a", "type": "assistant", "content": [
+            {"type": "tool", "name": "edit", "state": {"status": "completed", "input": {"path": "/p/a.rs", "oldString": "one", "newString": "two\nthree"}}},
+            {"type": "tool", "name": "edit", "state": {"status": "error", "input": {"path": "/p/bad.rs"}}},
+            {"type": "tool", "name": "write", "state": {"status": "completed", "input": {"path": "/p/new.rs", "content": "hi\nyo"}}},
+            {"type": "tool", "name": "edit", "state": {"status": "completed", "metadata": {"files": [{"file": "/p/a.rs", "patch": "@@\n-x\n+y", "additions": 1, "deletions": 1}]}}},
+        ]})];
+        let all = changed_files(&s);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].path, "/p/a.rs");
+        assert_eq!((all[0].additions, all[0].deletions), (3, 2));
+        assert_eq!(all[1].path, "/p/new.rs");
+        assert_eq!(all[1].additions, 2);
     }
 }
