@@ -35,3 +35,6 @@ logs/
 graphify-out/
 __pycache__/
 *.pyc
+
+# Session data for the mockup
+/mockup-data.local.js
