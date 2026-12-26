@@ -19,6 +19,12 @@ Every PR description needs a closing line with the GitHub issue number, such as
 `Closes #3 (CODE-3)`. Breadboard uses it to show the PR and issue as one; a plain
 mention or a comment with the URL does not link them.
 
+## Safety
+
+- Tests only touch files they made themselves, in a temporary folder. Never run
+  a copy, move or delete against the user's own files.
+- Test windows in a private headless session, not a live one.
+
 ## Don't
 
 - Don't embed credentials in remote URLs.
