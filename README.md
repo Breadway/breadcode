@@ -9,8 +9,9 @@ want to work in. Use Ctrl+P for commands, Ctrl+X then N for a new session,
 Ctrl+X then L for sessions, or Ctrl+X then B for the sidebar.
 
 Enter steers the current turn at the next model call. Shift+Enter inserts a
-newline. Ctrl+B sends eligible foreground tools into the background; open
-the completion row in the transcript to read the output. Paste an image with
+newline. Ctrl+B sends eligible foreground tools into the background. Running shells
+and subagents appear under Active in the sidebar; click one to see a shell's
+live output or open a subagent's session. Paste an image with
 Ctrl+V on Wayland (`wl-paste` from wl-clipboard), or attach a file by path.
 Ctrl+X then J opens jev-guard controls when the plugin is installed.
 

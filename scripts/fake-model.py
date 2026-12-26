@@ -3,6 +3,7 @@
 
 import http.server
 import json
+import os
 import sys
 import time
 
@@ -24,6 +25,7 @@ CALLS = {
     "question": ("question", QUESTION),
     "picture": ("read", {"path": "picture.png"}),
     "background": ("shell", {"command": "sleep 6; echo finished in the background"}),
+    "start a child": ("subagent", {"agent": "general", "description": "Active child", "prompt": "slow 180"}),
 }
 
 
@@ -95,7 +97,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 )
                 send({}, "tool_calls")
             elif offered and "slow" in said:
-                for n in range(600):
+                import re
+                found = re.search(r"slow (\d+)", said)
+                steps = min(600, int(found.group(1))) if found else 600
+                for n in range(steps):
                     send({"content": f"word{n} "})
                     time.sleep(0.05)
                 send({}, "stop")

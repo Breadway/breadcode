@@ -51,17 +51,22 @@ class Keyboard:
         self.send(1, 1, struct.pack("I", registry))
         names = self.globals(registry)
         ids = {}
-        for wanted in ("wl_seat", "zwp_virtual_keyboard_manager_v1"):
+        for wanted in ("wl_seat", "zwp_virtual_keyboard_manager_v1", "zwlr_virtual_pointer_manager_v1"):
             ids[wanted] = self.new()
             text = wanted.encode() + b"\0"
             text += b"\0" * (-len(text) % 4)
             body = struct.pack("II", names[wanted], len(wanted) + 1) + text
             self.send(registry, 0, body + struct.pack("II", 1, ids[wanted]))
-        self.keyboard = self.new()
+        self.keyboard, self.pointer = self.new(), self.new()
         self.send(
             ids["zwp_virtual_keyboard_manager_v1"],
             0,
             struct.pack("II", ids["wl_seat"], self.keyboard),
+        )
+        self.send(
+            ids["zwlr_virtual_pointer_manager_v1"],
+            0,
+            struct.pack("II", ids["wl_seat"], self.pointer),
         )
         keymap = (
             subprocess.check_output(["xkbcli", "compile-keymap", "--layout", "us"])
@@ -121,6 +126,20 @@ class Keyboard:
         for code, _ in reversed(mods):
             self.key(code, 0)
         time.sleep(0.03)
+
+    def move(self, x, y):
+        now = int(time.monotonic() * 1000) & 0xFFFFFFFF
+        self.send(self.pointer, 1, struct.pack("IIIII", now, x, y, 1920, 1200))
+        self.send(self.pointer, 4, b"")
+        time.sleep(0.05)
+
+    def click(self, x, y):
+        self.move(x, y)
+        now = int(time.monotonic() * 1000) & 0xFFFFFFFF
+        for down in (1, 0):
+            self.send(self.pointer, 2, struct.pack("III", now, 272, down))
+            self.send(self.pointer, 4, b"")
+            time.sleep(0.06)
 
     def type(self, text):
         for c in text:
@@ -217,6 +236,7 @@ def main(keys, app):
 
     if state().get("provider") != "fake":
         lead("m")
+        until("model list has the local test model", lambda s: s["dialog"] == "list" and "Fake One" in s["items"], 12)
         keys.type("fake one")
         until("test model offered", lambda s: s["items"] == ["Fake One"], 4)
         keys.tap("enter")
@@ -313,16 +333,35 @@ def main(keys, app):
     )
     keys.tap("enter")
     until("foreground command approved", lambda s: not s["ask"]["kind"], 2)
+    until('running shell is listed as active', lambda s: any(a['kind']=='shell' and 'sleep 6' in a['title'] for a in s['active']), 4)
+    shot('active-shell')
     time.sleep(0.35)
-    keys.tap("b", CTRL)
+    keys.tap('b', CTRL)
     until(
         "Ctrl+B releases the foreground tool before it exits",
         lambda s: not s["busy"] and not has("ended")(s),
         4,
     )
+    until('background shell stays listed as active', lambda s: any(a['kind']=='shell' and 'sleep 6' in a['title'] for a in s['active']), 4)
+    keys.click(1750, 106)
+    until('clicking an active shell opens its output', lambda s: s['dialog'] == 'shell' and 'sleep 6' in s['dialog_title'], 5)
+    until('output updates live once it finishes', lambda s: s['dialog'] == 'shell' and 'finished in the background' in s['shell_output'], 10)
+    shot('shell-output')
+    keys.tap('esc')
+    until('shell dialog closes', lambda s: s['dialog'] == '')
     until("and report when they end", has("ended", title="Shell finished"), 30)
     until("the turn after it ends", lambda s: not s["busy"])
+    until('finished shell leaves the active list', lambda s: not any(a['kind']=='shell' for a in s['active']), 4)
     shot("background")
+
+    prompt("start a child")
+    until('a running subagent is listed as active', lambda s: any(a['kind']=='subagent' for a in s['active']), 10)
+    child = next(a['id'] for a in state()['active'] if a['kind']=='subagent')
+    shot('active-subagent')
+    keys.click(1750, 106)
+    until('clicking a subagent opens its session', lambda s: s['here'] == child, 5)
+    lead('w')
+    until('closing it returns to the first session', lambda s: s['here'] == first and child not in s['tabs'], 4)
 
     prompt("slow please")
     until(

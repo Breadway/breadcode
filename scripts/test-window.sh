@@ -23,8 +23,10 @@ trap cleanup EXIT
 
 export RUN=$run SHOTS=${1:-}
 export MODEL_PORT=47821 SERVER_PORT=47822
+export SIZE=${SIZE:-1920x1200}
+export SCRIPT=${SCRIPT:-$here/window.py}
 unset WAYLAND_DISPLAY DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE KNEAD_SOCKET
-printf 'xwayland disable\noutput HEADLESS-1 resolution 1920x1200\ndefault_border none\nfor_window [app_id=".*"] fullscreen enable\n' >"$run/sway"
+printf 'xwayland disable\noutput HEADLESS-1 resolution %s\ndefault_border none\nfor_window [app_id=".*"] fullscreen enable\n' "$SIZE" >"$run/sway"
 XDG_RUNTIME_DIR=$run/r WLR_BACKENDS=headless WLR_RENDERER=gles2 \
     WLR_RENDER_DRM_DEVICE=${GPU:-/dev/dri/renderD128} WLR_LIBINPUT_NO_DEVICES=1 \
     sway -c "$run/sway" >"$run/sway.log" 2>&1 &
@@ -73,4 +75,4 @@ for _ in $(seq 200); do
     sleep 0.1
 done
 
-python3 -u "$here/window.py"
+python3 -u "$SCRIPT"

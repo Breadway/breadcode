@@ -21,7 +21,7 @@ use breadcode_core::{
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, StyledText, VecModel, platform::Key};
 
-use crate::{Ask, Item, Limit, Main, Prompt, Server, Sidebar, Tab, Theme, UiRow};
+use crate::{Active, Ask, Item, Limit, Main, Prompt, Server, Sidebar, Tab, Theme, UiRow};
 
 /// The most the server hands over at once.
 const PAGE: usize = 200;
@@ -80,6 +80,13 @@ pub struct App {
     api: Api,
     /// Session details as the server lists them, newest first.
     list: Vec<Value>,
+    /// Every session, children included.
+    sessions: Vec<Value>,
+    /// Running shells in this folder.
+    shells: Vec<Value>,
+    /// Polled while a shell's output is open.
+    shell_open: Option<(String, String)>,
+    shell_output: String,
     open: HashMap<String, Open>,
     tabs: Vec<String>,
     restored: bool,
@@ -119,6 +126,7 @@ pub struct App {
     toast_timer: slint::Timer,
     redraw_timer: slint::Timer,
     limits_timer: slint::Timer,
+    tick_timer: slint::Timer,
 }
 
 thread_local! {
@@ -232,6 +240,10 @@ impl App {
             ui: ui.as_weak(),
             api,
             list: Vec::new(),
+            sessions: Vec::new(),
+            shells: Vec::new(),
+            shell_open: None,
+            shell_output: String::new(),
             open: HashMap::new(),
             tabs: Vec::new(),
             restored: false,
@@ -270,12 +282,23 @@ impl App {
             toast_timer: slint::Timer::default(),
             redraw_timer: slint::Timer::default(),
             limits_timer: slint::Timer::default(),
+            tick_timer: slint::Timer::default(),
+        };
+        let narrow = ui.window().size().width < 1100;
+        let app = {
+            let mut app = app;
+            app.sidebar = !narrow;
+            app
         };
         APP.with(|slot| *slot.borrow_mut() = Some(app));
         with(|app| {
             app.limits_timer
                 .start(slint::TimerMode::Repeated, Duration::from_secs(120), || {
                     with(|app| app.load_limits());
+                });
+            app.tick_timer
+                .start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+                    with(|app| app.tick());
                 });
             app.listen();
             app.look_around();
@@ -335,6 +358,7 @@ impl App {
         self.load_waiting();
         self.load_catalogue();
         self.load_limits();
+        self.load_shells();
         let ids: Vec<String> = self.open.keys().cloned().collect();
         for id in ids {
             self.load(&id);
@@ -354,6 +378,7 @@ impl App {
                     .map(|o| o.keys().cloned().collect())
                     .unwrap_or_default();
                 let all = list.as_array().cloned().unwrap_or_default();
+                app.sessions = all.clone();
                 for one in &all {
                     if let Some(parent) = one["parentID"].as_str() {
                         app.asks.parent(text(&one["id"]), parent);
@@ -456,6 +481,14 @@ impl App {
                 app.mcp = list(mcp);
                 if app.model.is_null() && default.is_object() {
                     app.model = json!({"id": default["id"], "providerID": default["providerID"]});
+                }
+                if app.dialog.kind == "list" && app.dialog.title == "Model" {
+                    let query = app
+                        .ui
+                        .upgrade()
+                        .map(|ui| ui.get_query().to_string())
+                        .unwrap_or_default();
+                    app.models_dialog(&query);
                 }
                 app.draw();
             },
@@ -612,6 +645,176 @@ impl App {
         });
     }
 
+    /// Running shells and subagents for the open session and its descendants.
+    fn active_items(&self) -> Vec<Active> {
+        let Some(here) = &self.here else {
+            return Vec::new();
+        };
+        let children = self.descendants(here);
+        let mut tree: HashSet<String> =
+            children.iter().map(|c| text(&c["id"]).to_owned()).collect();
+        tree.insert(here.clone());
+        let mut out = Vec::new();
+        let mut shells: Vec<&Value> = self
+            .shells
+            .iter()
+            .filter(|s| {
+                s["status"] == "running" && tree.contains(text(&s["metadata"]["sessionID"]))
+            })
+            .collect();
+        shells.sort_by_key(|s| std::cmp::Reverse(s["time"]["started"].as_u64().unwrap_or(0)));
+        for shell in shells {
+            let started = shell["time"]["started"].as_u64().unwrap_or(0);
+            let sid = text(&shell["metadata"]["sessionID"]);
+            let mut note = spent(started);
+            if sid != here.as_str()
+                && let Some(child) = children.iter().find(|c| text(&c["id"]) == sid)
+            {
+                note = format!("in {} · {note}", text(&child["title"]));
+            }
+            out.push(Active {
+                id: text(&shell["id"]).into(),
+                kind: "shell".into(),
+                title: first_line(text(&shell["command"])).into(),
+                note: note.into(),
+                icon: "term".into(),
+            });
+        }
+        for child in children {
+            let id = text(&child["id"]);
+            if !self.active.contains(id) {
+                continue;
+            }
+            let started = child["time"]["busy"]
+                .as_u64()
+                .or_else(|| child["time"]["updated"].as_u64())
+                .unwrap_or_else(now_ms);
+            let title = match text(&child["title"]) {
+                "" => "Subagent",
+                title => title,
+            };
+            out.push(Active {
+                id: id.into(),
+                kind: "subagent".into(),
+                title: title.into(),
+                note: format!("{} · {}", capital(text(&child["agent"])), spent(started)).into(),
+                icon: "people".into(),
+            });
+        }
+        out
+    }
+
+    /// Child sessions, grandchildren too.
+    fn descendants(&self, parent: &str) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec::new();
+        let mut roots = vec![parent.to_owned()];
+        while let Some(up) = roots.pop() {
+            for s in &self.sessions {
+                if s["parentID"].as_str() == Some(up.as_str())
+                    && !out.iter().any(|have| have["id"] == s["id"])
+                {
+                    roots.push(text(&s["id"]).to_owned());
+                    out.push(s.clone());
+                }
+            }
+        }
+        if out.is_empty()
+            && let Some(open) = self.open.get(parent)
+        {
+            out.extend(open.children.iter().cloned());
+        }
+        out
+    }
+
+    fn load_shells(&self) {
+        let folder = self.folder_here();
+        let at = api::at(&folder);
+        let asked_folder = folder.clone();
+        self.ask(
+            move |api| api.data(&format!("/api/shell?{at}")),
+            move |app, value| {
+                // A later session may have moved on to a different folder.
+                if app.folder_here() != asked_folder {
+                    return;
+                }
+                app.shells = value.as_array().cloned().unwrap_or_default();
+                if let Some(ui) = app.ui.upgrade() {
+                    let active = app.active_items();
+                    app.draw_sidebar_for(&ui, &active);
+                }
+                app.record();
+            },
+        );
+    }
+
+    fn open_shell(&mut self, id: &str) {
+        let Some(shell) = self.shells.iter().find(|s| s["id"] == id).cloned() else {
+            return;
+        };
+        let sid = text(&shell["metadata"]["sessionID"]).to_owned();
+        let folder = self
+            .sessions
+            .iter()
+            .find(|s| text(&s["id"]) == sid)
+            .and_then(|s| s["location"]["directory"].as_str().map(str::to_owned))
+            .or_else(|| {
+                self.info(&sid)
+                    .and_then(|s| s["location"]["directory"].as_str().map(str::to_owned))
+            })
+            .unwrap_or_else(|| self.folder_here());
+        self.shell_open = Some((folder, id.to_owned()));
+        self.shell_output = "Loading output...".into();
+        self.dialog = Dialog {
+            kind: "shell",
+            title: first_line(text(&shell["command"])),
+            ..Dialog::default()
+        };
+        self.show_dialog();
+        self.load_shell_output();
+    }
+
+    fn load_shell_output(&mut self) {
+        let Some((folder, id)) = self.shell_open.clone() else {
+            return;
+        };
+        let at = api::at(&folder);
+        let asked = id.clone();
+        self.ask(
+            move |api| api.data(&format!("/api/shell/{}/output?{at}", api::escape(&asked))),
+            move |app, data| {
+                if app.dialog.kind != "shell"
+                    || app.shell_open.as_ref().map(|(_, open)| open) != Some(&id)
+                {
+                    return;
+                }
+                let out = text(&data["output"]).trim_end().to_owned();
+                app.shell_output = if out.is_empty() {
+                    "No output yet.".into()
+                } else {
+                    out
+                };
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_shell_output(app.shell_output.as_str().into());
+                }
+                app.record();
+            },
+        );
+    }
+
+    /// Once a second while shells or subagents run, and for live shell output.
+    fn tick(&mut self) {
+        if !self.active_items().is_empty()
+            && let Some(ui) = self.ui.upgrade()
+        {
+            let items = self.active_items();
+            self.draw_sidebar_for(&ui, &items);
+            self.record();
+        }
+        if self.dialog.kind == "shell" {
+            self.load_shell_output();
+        }
+    }
+
     fn loaded(&mut self, id: &str, answer: api::Result<(Value, Value, Value, Option<Value>)>) {
         let running = self.active.contains(id);
         let Some(open) = self.open.get_mut(id) else {
@@ -650,6 +853,11 @@ impl App {
         open.children = children.as_array().cloned().unwrap_or_default();
         for child in &open.children {
             self.asks.parent(text(&child["id"]), id);
+        }
+        if let Some(have) = self.sessions.iter_mut().find(|s| s["id"] == id) {
+            *have = info.clone();
+        } else {
+            self.sessions.push(info.clone());
         }
         match self.list.iter_mut().find(|s| s["id"] == id) {
             Some(have) => *have = info,
@@ -708,6 +916,7 @@ impl App {
             match kind {
                 "session.execution.started" => {
                     self.active.insert(id.clone());
+                    self.load_list();
                 }
                 "session.execution.succeeded"
                 | "session.execution.failed"
@@ -726,6 +935,16 @@ impl App {
         }
         if kind == "mcp.status.changed" || kind == "model.updated" {
             self.load_catalogue();
+        }
+        if matches!(
+            kind,
+            "shell.created"
+                | "shell.exited"
+                | "shell.deleted"
+                | "experimental.job.updated"
+                | "session.tool.progress"
+        ) {
+            self.load_shells();
         }
         let change = about
             .as_ref()
@@ -921,6 +1140,11 @@ impl App {
 
     fn draw_sidebar(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        let active = self.active_items();
+        self.draw_sidebar_for(&ui, &active);
+    }
+
+    fn draw_sidebar_for(&mut self, ui: &Main, active: &[Active]) {
         let open = self.here.as_ref().and_then(|id| self.open.get(id));
         let model = self.model_here();
         let limit = self
@@ -985,6 +1209,7 @@ impl App {
             },
             guard: mode.into(),
             guard_note: guard_say(mode).into(),
+            active: model_of(active.to_vec()),
             subagents: model_of(children),
             limits: model_of(self.limits.clone()),
             mcp: model_of(servers),
@@ -1043,6 +1268,7 @@ impl App {
             },
             attached: model_of(attached),
             queued: model_of(queued),
+            active: self.active_items().len() as i32,
         });
     }
 
@@ -1227,10 +1453,13 @@ impl App {
             "queued": ui.get_prompt().queued.row_count(),
             "guard": ui.get_sidebar().guard.as_str(),
             "dialog": self.dialog.kind,
+            "dialog_title": self.dialog.title,
             "items": self.dialog.shown.iter().map(|&n| self.dialog.all[n].0.text.to_string()).collect::<Vec<_>>(),
             "draft": ui.get_draft().as_str(),
             "attachments": self.attached.len(),
             "suggestions": self.suggestions.len(),
+            "active": self.active_items().iter().map(|a| json!({"kind": a.kind.as_str(), "id": a.id.as_str(), "title": a.title.as_str(), "note": a.note.as_str()})).collect::<Vec<_>>(),
+            "shell_output": self.shell_output,
         });
         let _ = std::fs::write(path, state.to_string());
     }
@@ -1294,6 +1523,7 @@ impl App {
         self.chosen.clear();
         self.escaped = None;
         self.load(id);
+        self.load_shells();
         self.draw();
         self.show_draft();
     }
@@ -1305,6 +1535,8 @@ impl App {
         self.agent = self.agent_here();
         self.model = self.model_here();
         self.here = None;
+        self.shells.clear();
+        self.shell_open = None;
         self.rows.clear();
         self.model_rows.set_vec(Vec::new());
         self.draw();
@@ -1702,6 +1934,36 @@ impl App {
         );
     }
 
+    fn models_dialog(&mut self, query: &str) {
+        let current = self.model_here();
+        let all = self
+            .models
+            .iter()
+            .filter(|m| m["type"].as_str().is_none_or(|t| t == "chat") && m["enabled"] != false)
+            .map(|m| {
+                let provider = text(&m["providerID"]);
+                let mut one = item("", text(&m["name"]), "");
+                one.group = self
+                    .providers
+                    .get(provider)
+                    .map_or(provider, String::as_str)
+                    .into();
+                one.on = m["id"] == current["id"] && m["providerID"] == current["providerID"];
+                (
+                    one,
+                    Act::Model(provider.to_owned(), text(&m["id"]).to_owned()),
+                )
+            })
+            .collect();
+        self.list_dialog("Model", all);
+        if !query.is_empty() {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_query(query.into());
+            }
+            self.filter(query);
+        }
+    }
+
     fn list_dialog(&mut self, title: &str, all: Vec<(Item, Act)>) {
         let at = all.iter().position(|(i, _)| i.on).unwrap_or(0);
         self.dialog = Dialog {
@@ -1760,6 +2022,7 @@ impl App {
         ui.set_at(self.dialog.at as i32);
         ui.set_dialog_title(self.dialog.title.as_str().into());
         ui.set_dialog(self.dialog.kind.into());
+        ui.set_shell_output(self.shell_output.as_str().into());
         self.record();
         match self.dialog.kind {
             "list" => ui.invoke_focus_dialog(),
@@ -1770,6 +2033,8 @@ impl App {
 
     fn shut(&mut self) {
         self.dialog = Dialog::default();
+        self.shell_open = None;
+        self.shell_output.clear();
         self.show_dialog();
     }
 
@@ -1993,6 +2258,12 @@ impl App {
                 self.sidebar = arg == "wide";
                 self.draw_sidebar();
             }
+            "shell" => self.open_shell(arg),
+            "subagent" => self.go(arg),
+            "show-active" => {
+                self.sidebar = true;
+                self.draw_sidebar();
+            }
             "toggle" => {
                 if !self.unfolded.remove(arg) {
                     self.unfolded.insert(arg.to_owned());
@@ -2109,32 +2380,7 @@ impl App {
                     .collect();
                 self.list_dialog("Sessions", all);
             }
-            "models" => {
-                let current = self.model_here();
-                let all = self
-                    .models
-                    .iter()
-                    .filter(|m| {
-                        m["type"].as_str().is_none_or(|t| t == "chat") && m["enabled"] != false
-                    })
-                    .map(|m| {
-                        let provider = text(&m["providerID"]);
-                        let mut one = item("", text(&m["name"]), "");
-                        one.group = self
-                            .providers
-                            .get(provider)
-                            .map_or(provider, String::as_str)
-                            .into();
-                        one.on =
-                            m["id"] == current["id"] && m["providerID"] == current["providerID"];
-                        (
-                            one,
-                            Act::Model(provider.to_owned(), text(&m["id"]).to_owned()),
-                        )
-                    })
-                    .collect();
-                self.list_dialog("Model", all);
-            }
+            "models" => self.models_dialog(""),
             "variants" => {
                 let current = self.model_here();
                 let current = current["variant"].as_str().unwrap_or("default").to_owned();
@@ -2671,6 +2917,32 @@ fn options_of(field: &Value) -> Vec<(String, String, String)> {
             )
         })
         .collect()
+}
+
+/// The first line of a command, short enough for a row.
+fn first_line(command: &str) -> String {
+    let line = command
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("Shell");
+    if line.chars().count() > 96 {
+        format!("{}...", line.chars().take(93).collect::<String>())
+    } else {
+        line.to_owned()
+    }
+}
+
+/// How long something has been running.
+fn spent(since: u64) -> String {
+    let secs = now_ms().saturating_sub(since) / 1000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h {:02}m", secs / 3600, secs % 3600 / 60)
+    }
 }
 
 fn tabs_file() -> std::path::PathBuf {

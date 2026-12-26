@@ -33,6 +33,8 @@ component Line inherits Rectangle {
             Rectangle {
                 border-radius: Theme.card;
                 background: Theme.raise2;
+                border-width: 1px;
+                border-color: Theme.line-rest;
                 VerticalLayout {
                     padding: 14px;
                     spacing: 6px;
@@ -110,7 +112,8 @@ component Line inherits Rectangle {
         if data.kind == "group" || data.kind == "step" || data.kind == "ended": fold := Rectangle {
             height: 32px;
             border-radius: Theme.control;
-            background: hover.has-hover ? Theme.raise : transparent;
+            background: hover.has-hover || data.open ? Theme.raise : transparent;
+            animate background { duration: 140ms; easing: ease-out; }
             property <color> ink: data.tone == 2 ? Theme.red : data.tone == 1 ? Theme.accent : Theme.mute;
             HorizontalLayout {
                 padding-left: data.kind == "step" ? 24px : 16px;
@@ -157,6 +160,7 @@ component Line inherits Rectangle {
             Rectangle {
                 border-radius: Theme.card;
                 background: whole.has-hover && data.kind == "command" ? Theme.raise.mix(Theme.raise2, 60%) : Theme.raise;
+                animate background { duration: 140ms; easing: ease-out; }
                 whole := Press {
                     enabled: data.kind == "command";
                     mouse-cursor: self.enabled ? pointer : default;
@@ -205,6 +209,7 @@ component Line inherits Rectangle {
                 height: 30px;
                 border-radius: Theme.control;
                 background: earlier.has-hover ? Theme.raise : transparent;
+                animate background { duration: 130ms; }
                 Note { text: "Load earlier messages"; horizontal-alignment: center; }
                 earlier := Press { label: "Load earlier messages"; clicked => { Do.run("earlier", ""); } }
             }
@@ -258,8 +263,9 @@ export component Transcript inherits Rectangle {
         width: 140px;
         height: 30px;
         border-radius: Theme.control;
-        background: Theme.raise2;
-        Words { text: "Jump to latest"; horizontal-alignment: center; }
-        Press { label: "Jump to latest"; clicked => { root.to-end(); } }
+        background: jump.has-hover ? Theme.accent : Theme.raise2;
+        animate background { duration: 150ms; }
+        Words { text: "Jump to latest"; horizontal-alignment: center; color: jump.has-hover ? Theme.on : Theme.fg; }
+        jump := Press { label: "Jump to latest"; clicked => { root.to-end(); } }
     }
 }
