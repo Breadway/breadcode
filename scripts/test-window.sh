@@ -46,6 +46,17 @@ python3 "$here/fake-model.py" "$MODEL_PORT" &
 pids+=($!)
 
 mkdir -p "$run/home" "$run/config/opencode" "$run/data" "$run/state" "$run/cache" "$run/work"
+mkdir -p "$run/config/breadcode" "$run/bin"
+printf '[window]\nsidebar = false\n[appearance]\nfont = "Noto Sans"\n' >"$run/config/breadcode/config.toml"
+printf 'one\ntwo\n' >"$run/work/picked.txt"
+cat >"$run/bin/breadbin" <<'PYBIN'
+#!/usr/bin/env python3
+import json, os, sys
+json.load(sys.stdin)
+print(json.dumps({"uris": ["file://" + os.path.join(os.environ["RUN"], "work", "picked.txt")], "filter": None, "extras": []}))
+PYBIN
+chmod +x "$run/bin/breadbin"
+export BREADBIN="$run/bin/breadbin"
 python3 - "$run" <<'PY'
 import json, os, sys
 from PIL import Image

@@ -16,12 +16,27 @@ use breadcode_core::{
     api::{self, Server as Api},
     asks::Asks,
     session::{self, Change, Session},
-    view::{self, Row, Show},
+    view::{self, FileChange, Row, Show},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, StyledText, VecModel, platform::Key};
+use slint::{
+    ComponentHandle, DataTransfer, Model, ModelRc, SharedString, StyledText, VecModel,
+    platform::Key,
+};
 
-use crate::{Active, Ask, Item, Limit, Main, Prompt, Server, Sidebar, Tab, Theme, UiRow};
+use crate::{
+    Active, Ask, Item, Limit, Main, NavRow, Prompt, Server, Sidebar, Tab, Theme, Todo, UiRow,
+    config::Config, integrations,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct TodoItem {
+    id: String,
+    text: String,
+    #[serde(default)]
+    done: bool,
+}
 
 /// The most the server hands over at once.
 const PAGE: usize = 200;
@@ -51,6 +66,8 @@ enum Entry {
     Rename,
     Folder,
     Attach,
+    Todo,
+    Aside,
 }
 
 #[derive(Default)]
@@ -78,6 +95,7 @@ enum Act {
 pub struct App {
     ui: slint::Weak<Main>,
     api: Api,
+    config: Config,
     /// Session details as the server lists them, newest first.
     list: Vec<Value>,
     /// Every session, children included.
@@ -122,6 +140,17 @@ pub struct App {
     escaped: Option<Instant>,
     leader: bool,
     sidebar: bool,
+    sessions_open: bool,
+    narrow: bool,
+    collapsed: HashSet<String>,
+    todos: HashMap<String, Vec<TodoItem>>,
+    diff_text: String,
+    aside_question: String,
+    aside_answer: String,
+    btw_busy: bool,
+    suggest_files: bool,
+    suggest_seq: u64,
+    initial_session: Option<String>,
     dirty: bool,
     toast_timer: slint::Timer,
     redraw_timer: slint::Timer,
@@ -230,7 +259,8 @@ fn launch(program: &str, args: &[&str]) {
 }
 
 impl App {
-    pub fn start(ui: &Main, api: Api) {
+    pub fn start(ui: &Main, api: Api, config: Config, session: Option<String>) {
+        let detail = config.detail();
         let model_rows = Rc::new(VecModel::default());
         ui.set_rows(ModelRc::from(model_rows.clone()));
         let folder = std::env::current_dir()
@@ -239,6 +269,7 @@ impl App {
         let app = App {
             ui: ui.as_weak(),
             api,
+            config,
             list: Vec::new(),
             sessions: Vec::new(),
             shells: Vec::new(),
@@ -262,7 +293,7 @@ impl App {
             mcp_open: false,
             limits: Vec::new(),
             unfolded: HashSet::new(),
-            detail: 0,
+            detail,
             rows: Vec::new(),
             model_rows,
             pictures: HashMap::new(),
@@ -278,6 +309,17 @@ impl App {
             escaped: None,
             leader: false,
             sidebar: true,
+            sessions_open: true,
+            narrow: false,
+            collapsed: HashSet::new(),
+            todos: load_todos(),
+            diff_text: String::new(),
+            aside_question: String::new(),
+            aside_answer: String::new(),
+            btw_busy: false,
+            suggest_files: false,
+            suggest_seq: 0,
+            initial_session: session,
             dirty: false,
             toast_timer: slint::Timer::default(),
             redraw_timer: slint::Timer::default(),
@@ -287,7 +329,9 @@ impl App {
         let narrow = ui.window().size().width < 1100;
         let app = {
             let mut app = app;
-            app.sidebar = !narrow;
+            app.narrow = narrow;
+            app.sidebar = !narrow && app.config.window.details;
+            app.sessions_open = !narrow && app.config.window.sidebar;
             app
         };
         APP.with(|slot| *slot.borrow_mut() = Some(app));
@@ -300,6 +344,14 @@ impl App {
                 .start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
                     with(|app| app.tick());
                 });
+            crate::ipc::listen(|request| {
+                if request["request"] == "open"
+                    && let Some(id) = request["session"].as_str()
+                {
+                    let id = id.to_owned();
+                    back(move |app| app.go(&id));
+                }
+            });
             app.listen();
             app.look_around();
             app.draw();
@@ -388,10 +440,12 @@ impl App {
                     .into_iter()
                     .filter(|s| s["parentID"].is_null())
                     .collect();
-                // Open what was open before, once, at the start.
+                crate::ipc::write_sessions(&app.list);
+                // Open the session asked for, or what was open before, once.
                 if !app.restored && app.tabs.is_empty() && app.here.is_none() {
                     app.restored = true;
                     let known = |id: &String| app.list.iter().any(|s| s["id"] == id.as_str());
+                    let asked = app.initial_session.take().filter(known);
                     let mut kept: Vec<String> = kept_tabs().into_iter().filter(known).collect();
                     if kept.is_empty() {
                         kept = app
@@ -402,7 +456,7 @@ impl App {
                             .collect();
                     }
                     app.tabs = kept.clone();
-                    if let Some(first) = kept.first() {
+                    if let Some(first) = asked.as_ref().or_else(|| kept.first()) {
                         app.go(first);
                     }
                 }
@@ -578,7 +632,10 @@ impl App {
     }
 
     fn info(&self, id: &str) -> Option<&Value> {
-        self.list.iter().find(|s| s["id"] == id)
+        self.list
+            .iter()
+            .find(|s| s["id"] == id)
+            .or_else(|| self.sessions.iter().find(|s| s["id"] == id))
     }
 
     fn folder_here(&self) -> String {
@@ -587,6 +644,13 @@ impl App {
             .and_then(|id| self.info(id))
             .map(|s| text(&s["location"]["directory"]).to_owned())
             .unwrap_or_else(|| self.folder.clone())
+    }
+
+    fn folder_of(&self, id: &str) -> String {
+        self.info(id)
+            .and_then(|s| s["location"]["directory"].as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.folder_here())
     }
 
     fn agent_here(&self) -> String {
@@ -910,6 +974,49 @@ impl App {
             }
             return self.look_around();
         }
+        if self.config.breadd.events {
+            match kind {
+                "session.execution.started" => {
+                    if let Some(id) = session::about(event) {
+                        let title = self.title_of(id);
+                        let folder = self.folder_of(id);
+                        integrations::tell(
+                            "session.started",
+                            json!({"sessionID": id, "title": title, "folder": short(&folder), "outcome": "running"}),
+                        );
+                    }
+                }
+                "session.execution.succeeded"
+                | "session.execution.failed"
+                | "session.execution.interrupted" => {
+                    if let Some(id) = session::about(event) {
+                        let title = self.title_of(id);
+                        let outcome = kind.rsplit('.').next().unwrap_or("finished");
+                        integrations::tell(
+                            "session.finished",
+                            json!({"sessionID": id, "title": title, "outcome": outcome}),
+                        );
+                    }
+                }
+                "permission.asked" => {
+                    let id = text(&event["data"]["sessionID"]);
+                    let action = text(&event["data"]["action"]);
+                    integrations::tell(
+                        "session.needs_you",
+                        json!({"sessionID": id, "title": self.title_of(id), "kind": "permission", "action": action}),
+                    );
+                }
+                "form.created" => {
+                    let form = &event["data"]["form"];
+                    let id = text(&form["sessionID"]);
+                    integrations::tell(
+                        "session.needs_you",
+                        json!({"sessionID": id, "title": self.title_of(id), "kind": "question", "question": text(&form["title"])}),
+                    );
+                }
+                _ => {}
+            }
+        }
         let asked = self.asks.apply(event);
         let about = session::about(event).map(str::to_owned);
         if let Some(id) = &about {
@@ -977,7 +1084,7 @@ impl App {
         );
     }
 
-    fn say(&mut self, message: &str) {
+    pub fn say(&mut self, message: &str) {
         let Some(ui) = self.ui.upgrade() else { return };
         ui.set_toast(message.into());
         let weak = self.ui.clone();
@@ -1138,6 +1245,255 @@ impl App {
         }
     }
 
+    fn current_changes(&self) -> Vec<FileChange> {
+        self.here
+            .as_ref()
+            .and_then(|id| self.open.get(id))
+            .map(|o| view::changed_files(&o.session))
+            .unwrap_or_default()
+    }
+
+    fn todos_here(&self) -> Vec<TodoItem> {
+        self.here
+            .as_ref()
+            .and_then(|id| self.todos.get(id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn save_todos(&self) {
+        let path = todos_file();
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        if let Ok(text) = serde_json::to_string(&self.todos) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+
+    fn nav_rows(&self) -> Vec<NavRow> {
+        let mut projects: Vec<(String, Vec<&Value>)> = Vec::new();
+        for s in &self.list {
+            let folder = text(&s["location"]["directory"]).to_owned();
+            match projects.iter_mut().find(|(f, _)| *f == folder) {
+                Some((_, list)) => list.push(s),
+                None => projects.push((folder, vec![s])),
+            }
+        }
+        let mut rows = Vec::new();
+        for (folder, sessions) in projects {
+            let open = !self.collapsed.contains(&folder);
+            rows.push(NavRow {
+                id: folder.as_str().into(),
+                kind: "project".into(),
+                title: project_name(&folder).into(),
+                note: sessions.len().to_string().into(),
+                state: 0,
+                here: false,
+                open,
+            });
+            if !open {
+                continue;
+            }
+            for s in sessions {
+                let id = text(&s["id"]);
+                rows.push(NavRow {
+                    id: id.into(),
+                    kind: "session".into(),
+                    title: self.title_of(id).into(),
+                    note: ago(s["time"]["updated"].as_u64().unwrap_or(0)).into(),
+                    state: self.state_of(id),
+                    here: self.here.as_deref() == Some(id),
+                    open: false,
+                });
+            }
+        }
+        rows
+    }
+
+    fn open_diff(&mut self, path: &str) {
+        let changes = self.current_changes();
+        let Some(change) = changes
+            .iter()
+            .find(|c| c.path == path)
+            .or_else(|| changes.first())
+        else {
+            return self.say("No files were changed in this session");
+        };
+        self.diff_text = if change.patch.trim().is_empty() {
+            format!(
+                "{}  (+{} -{})\n\nNo patch was recorded for this file.",
+                change.path, change.additions, change.deletions
+            )
+        } else {
+            format!(
+                "{}  (+{} -{})\n\n{}",
+                change.path, change.additions, change.deletions, change.patch
+            )
+        };
+        self.dialog = Dialog {
+            kind: "diff",
+            title: base_name(&change.path),
+            ..Dialog::default()
+        };
+        self.show_dialog();
+    }
+
+    fn add_todo(&mut self, text: &str) {
+        let Some(id) = self.here.clone() else {
+            return self.say("Start a session first");
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let list = self.todos.entry(id).or_default();
+        let n = list.len() + 1;
+        let stamp = now_ms();
+        list.push(TodoItem {
+            id: format!("todo-{stamp}-{n}"),
+            text: text.to_owned(),
+            done: false,
+        });
+        self.save_todos();
+        self.draw();
+    }
+
+    /// `/btw`: one-shot answer from the session's context, not added to the
+    /// conversation.
+    fn ask_btw(&mut self, question: &str) {
+        let question = question.trim().to_owned();
+        if question.is_empty() {
+            return;
+        }
+        let Some(id) = self.here.clone() else {
+            return self.say("Open a session first");
+        };
+        if self.btw_busy {
+            return self.say("Already asking a side question");
+        }
+        self.btw_busy = true;
+        self.say("Asking a side question...");
+        let prompt = format!(
+            "The user asked a side question about the conversation so far. Answer directly and concisely in markdown from what you already know.\n\n{question}"
+        );
+        self.ask(
+            move |api| {
+                api.post(
+                    &format!("/api/session/{id}/generate"),
+                    &json!({"prompt": prompt}),
+                )
+            },
+            move |app, made| {
+                app.btw_busy = false;
+                let answer = text(&made["data"]["text"]).to_owned();
+                if answer.trim().is_empty() {
+                    return app.say("The model gave no side answer");
+                }
+                app.aside_question = question;
+                app.aside_answer = answer;
+                app.dialog = Dialog {
+                    kind: "aside",
+                    title: "/btw".into(),
+                    ..Dialog::default()
+                };
+                app.show_dialog();
+            },
+        );
+    }
+
+    fn keep_last_reply(&mut self) {
+        if !self.config.breadpad.notes {
+            return self.say("Keeping breadpad notes is switched off in config.toml");
+        }
+        let Some(reply) = self.last_reply() else {
+            return self.say("There is no reply to keep yet");
+        };
+        match integrations::keep_note(&reply, "note") {
+            Ok(_) => self.say("Kept the reply as a breadpad note"),
+            Err(e) => self.say(&e),
+        }
+    }
+
+    fn attach_path(&mut self, path: &std::path::Path) {
+        if !path.is_file() {
+            return;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        let uri = integrations::uri_from_path(path);
+        if self.attached.iter().any(|(u, _)| u == &uri) {
+            return;
+        }
+        self.attached.push((uri, name));
+        self.draw_prompt();
+        self.record();
+    }
+
+    fn pick_attachments(&mut self) {
+        let folder = std::path::PathBuf::from(self.folder_here());
+        self.say("Choosing files in Files");
+        self.ask(
+            move |_| Ok(integrations::pick_files(&folder, "Attach files")),
+            |app, picked| {
+                if let Some(paths) = picked
+                    && !paths.is_empty()
+                {
+                    for path in paths {
+                        app.attach_path(&path);
+                    }
+                    let n = app.attached.len();
+                    app.say(&format!("{n} files attached"));
+                }
+            },
+        );
+    }
+
+    /// Files, pictures or text dropped from another app, such as the shelf.
+    pub fn dropped(&mut self, data: DataTransfer) {
+        let paths: Vec<std::path::PathBuf> = data
+            .file_paths()
+            .map(|all| all.map(|p| p.to_path_buf()).collect())
+            .unwrap_or_default();
+        if !paths.is_empty() {
+            for path in &paths {
+                self.attach_path(path);
+            }
+            return;
+        }
+        if let Ok(image) = data.image()
+            && let Some(buffer) = image.to_rgba8()
+            && let Some(path) =
+                integrations::save_dropped_png(buffer.width(), buffer.height(), buffer.as_bytes())
+        {
+            self.attach_path(&path);
+            return;
+        }
+        if let Ok(text) = data.plain_text() {
+            let text = text.trim();
+            if text.is_empty() {
+                return;
+            }
+            let path = std::path::Path::new(text);
+            if path.is_file() {
+                self.attach_path(path);
+                return;
+            }
+            if let Some(ui) = self.ui.upgrade() {
+                let old = ui.get_draft();
+                let next = if old.is_empty() {
+                    text.to_owned()
+                } else {
+                    format!("{old} {text}")
+                };
+                ui.set_draft(next.as_str().into());
+                self.draw_prompt();
+            }
+        }
+    }
+
     fn draw_sidebar(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let active = self.active_items();
@@ -1145,6 +1501,26 @@ impl App {
     }
 
     fn draw_sidebar_for(&mut self, ui: &Main, active: &[Active]) {
+        let changes = self.current_changes();
+        let files: Vec<Item> = changes
+            .iter()
+            .map(|c| {
+                item(
+                    c.path.as_str(),
+                    base_name(&c.path),
+                    format!("+{} -{}", c.additions, c.deletions),
+                )
+            })
+            .collect();
+        let todos: Vec<Todo> = self
+            .todos_here()
+            .into_iter()
+            .map(|t| Todo {
+                id: t.id.into(),
+                text: t.text.into(),
+                done: t.done,
+            })
+            .collect();
         let open = self.here.as_ref().and_then(|id| self.open.get(id));
         let model = self.model_here();
         let limit = self
@@ -1210,6 +1586,8 @@ impl App {
             guard: mode.into(),
             guard_note: guard_say(mode).into(),
             active: model_of(active.to_vec()),
+            todos: model_of(todos),
+            files: model_of(files),
             subagents: model_of(children),
             limits: model_of(self.limits.clone()),
             mcp: model_of(servers),
@@ -1384,6 +1762,8 @@ impl App {
             });
         }
         ui.set_tabs(model_of(tabs));
+        ui.set_nav(model_of(self.nav_rows()));
+        ui.set_show_sessions(self.sessions_open);
         self.draw_rows(&ui);
         let fresh = self.here.as_ref().is_none_or(|id| {
             self.open
@@ -1458,8 +1838,19 @@ impl App {
             "draft": ui.get_draft().as_str(),
             "attachments": self.attached.len(),
             "suggestions": self.suggestions.len(),
+            "suggestions_list": self.suggestions.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(),
             "active": self.active_items().iter().map(|a| json!({"kind": a.kind.as_str(), "id": a.id.as_str(), "title": a.title.as_str(), "note": a.note.as_str()})).collect::<Vec<_>>(),
             "shell_output": self.shell_output,
+            "sessions_open": self.sessions_open,
+            "nav": ui.get_nav().iter().map(|n| json!({"kind": n.kind.as_str(), "id": n.id.as_str(), "title": n.title.as_str()})).collect::<Vec<_>>(),
+            "todos": ui.get_sidebar().todos.iter().map(|t| json!({"text": t.text.as_str(), "done": t.done})).collect::<Vec<_>>(),
+            "files": ui.get_sidebar().files.iter().map(|f| json!({"path": f.id.as_str(), "text": f.text.as_str(), "note": f.note.as_str()})).collect::<Vec<_>>(),
+            "diff_text": self.diff_text,
+            "aside_question": self.aside_question,
+            "aside_answer": self.aside_answer,
+            "attached_names": ui.get_prompt().attached.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+            "config_picker": self.config.breadbin.picker,
+            "font": ui.global::<Theme>().get_font().to_string(),
         });
         let _ = std::fs::write(path, state.to_string());
     }
@@ -1585,6 +1976,7 @@ impl App {
     }
 
     fn hide_suggestions(&mut self) {
+        self.suggest_files = false;
         self.suggestions.clear();
         self.suggestion = 0;
         if let Some(ui) = self.ui.upgrade() {
@@ -1597,6 +1989,56 @@ impl App {
         self.hide_suggestions();
         let Some(ui) = self.ui.upgrade() else { return };
         let draft = ui.get_draft();
+        if let Some(at) = draft
+            .rfind('@')
+            .filter(|&i| i == 0 || draft.as_bytes()[i - 1].is_ascii_whitespace())
+        {
+            let query = &draft[at + 1..];
+            if query.contains(char::is_whitespace) {
+                return;
+            }
+            self.suggest_files = true;
+            self.suggest_seq = self.suggest_seq.wrapping_add(1);
+            let seq = self.suggest_seq;
+            let folder = api::at(&self.folder_here());
+            let q = api::escape(query);
+            self.ask(
+                move |api| {
+                    api.data(&format!(
+                        "/api/fs/find?{folder}&query={q}&type=file&limit=12"
+                    ))
+                },
+                move |app, found| {
+                    if app.suggest_seq != seq || !app.suggest_files {
+                        return;
+                    }
+                    let prefix_at = app
+                        .ui
+                        .upgrade()
+                        .map(|ui| ui.get_draft().find('@').unwrap_or(0))
+                        .unwrap_or(0);
+                    let query_now = app
+                        .ui
+                        .upgrade()
+                        .map(|ui| ui.get_draft().chars().skip(prefix_at).collect::<String>())
+                        .unwrap_or_default();
+                    let _ = query_now;
+                    app.suggestions = found
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|e| item(text(&e["path"]), text(&e["path"]), "file"))
+                        .collect();
+                    app.suggestion = 0;
+                    if let Some(ui) = app.ui.upgrade() {
+                        ui.set_suggestions(model_of(app.suggestions.clone()));
+                        ui.set_suggestion(0);
+                    }
+                    app.record();
+                },
+            );
+            return;
+        }
         let Some(prefix) = draft
             .strip_prefix('/')
             .filter(|p| !p.contains(char::is_whitespace))
@@ -1627,8 +2069,22 @@ impl App {
     }
 
     fn complete(&mut self, name: &str, submit: bool) {
+        let files = self.suggest_files;
+        self.suggest_files = false;
         self.hide_suggestions();
         if let Some(ui) = self.ui.upgrade() {
+            if files {
+                let draft = ui.get_draft();
+                if let Some(at) = draft.rfind('@') {
+                    let next = format!("{}@{} ", &draft[..at], name);
+                    let end = next.chars().count() as i32;
+                    ui.set_draft(next.into());
+                    ui.invoke_focus_prompt();
+                    ui.invoke_set_cursor(end);
+                    self.record();
+                }
+                return;
+            }
             ui.set_draft(format!("/{name} ").into());
             ui.invoke_focus_prompt();
             ui.invoke_set_cursor(name.len() as i32 + 2);
@@ -1662,6 +2118,12 @@ impl App {
             (Then::Shell, command.trim().to_owned())
         } else if let Some(rest) = said.strip_prefix('/') {
             let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
+            if name == "btw" {
+                if args.trim().is_empty() {
+                    return self.entry("Ask a side question", "", Entry::Aside);
+                }
+                return self.ask_btw(args.trim());
+            }
             if name == "jev-mode" && !args.is_empty() {
                 return match args.trim() {
                     mode @ ("autonomous" | "supervised" | "default") => self.set_guard(mode),
@@ -2023,6 +2485,12 @@ impl App {
         ui.set_dialog_title(self.dialog.title.as_str().into());
         ui.set_dialog(self.dialog.kind.into());
         ui.set_shell_output(self.shell_output.as_str().into());
+        ui.set_diff_text(self.diff_text.as_str().into());
+        ui.set_aside_question(self.aside_question.as_str().into());
+        ui.set_aside_answer(
+            StyledText::from_markdown(&self.aside_answer)
+                .unwrap_or_else(|_| StyledText::from_plain_text(&self.aside_answer)),
+        );
         self.record();
         match self.dialog.kind {
             "list" => ui.invoke_focus_dialog(),
@@ -2035,6 +2503,9 @@ impl App {
         self.dialog = Dialog::default();
         self.shell_open = None;
         self.shell_output.clear();
+        self.diff_text.clear();
+        self.aside_question.clear();
+        self.aside_answer.clear();
         self.show_dialog();
     }
 
@@ -2162,15 +2633,7 @@ impl App {
         if !path.is_file() {
             return self.say("There is no file there");
         }
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        self.attached.push((
-            format!("file://{}", api::escape(&path.to_string_lossy())),
-            name,
-        ));
-        self.draw_prompt();
+        self.attach_path(&path);
     }
 
     /// Paste an image from the clipboard as an attachment.
@@ -2182,6 +2645,22 @@ impl App {
             return false;
         };
         if !out.status.success() || out.stdout.is_empty() {
+            // Files copied in a file manager arrive as a list of URLs.
+            if let Ok(files) = Command::new("timeout")
+                .args(["2", "wl-paste", "--no-newline", "--type", "text/uri-list"])
+                .output()
+                && files.status.success()
+            {
+                let list = String::from_utf8_lossy(&files.stdout);
+                let paths = integrations::paths_in_list(&list);
+                for path in &paths {
+                    self.attach_path(path);
+                }
+                if !paths.is_empty() {
+                    self.say(&format!("{} files attached", paths.len()));
+                    return true;
+                }
+            }
             return false;
         }
         let (mime, ext) = match image::guess_format(&out.stdout) {
@@ -2207,6 +2686,8 @@ impl App {
         self.shut();
         match entry {
             Entry::Attach => self.attach(&value),
+            Entry::Todo => self.add_todo(&value),
+            Entry::Aside => self.ask_btw(&value),
             Entry::Rename => {
                 let Some(id) = self.here.clone() else { return };
                 if !value.trim().is_empty() {
@@ -2255,9 +2736,64 @@ impl App {
     pub fn run(&mut self, what: &str, arg: &str) {
         match what {
             "resize" => {
-                self.sidebar = arg == "wide";
-                self.draw_sidebar();
+                self.narrow = arg == "narrow";
+                self.sidebar = !self.narrow && self.config.window.details;
+                self.sessions_open = !self.narrow && self.config.window.sidebar;
+                self.draw();
             }
+            "sessions-panel" => {
+                self.sessions_open = !self.sessions_open;
+                if self.sessions_open && self.narrow {
+                    self.sidebar = false;
+                }
+                self.draw();
+            }
+            "project" => {
+                if !self.collapsed.remove(arg) {
+                    self.collapsed.insert(arg.to_owned());
+                }
+                self.draw();
+            }
+            "diff" => self.open_diff(arg),
+            "add-todo" => self.entry("Add a todo", "", Entry::Todo),
+            "toggle-todo" => {
+                if let Some(id) = self.here.clone()
+                    && let Some(list) = self.todos.get_mut(&id)
+                    && let Some(t) = list.iter_mut().find(|t| t.id == arg)
+                {
+                    t.done = !t.done;
+                    self.save_todos();
+                    self.draw();
+                }
+            }
+            "remove-todo" => {
+                if let Some(id) = self.here.clone()
+                    && let Some(list) = self.todos.get_mut(&id)
+                {
+                    list.retain(|t| t.id != arg);
+                    self.save_todos();
+                    self.draw();
+                }
+            }
+            "keep-note" => self.keep_last_reply(),
+            "keep-clipboard" => {
+                if !self.config.breadpad.notes {
+                    self.say("Keeping breadpad notes is switched off in config.toml");
+                } else if let Ok(out) = Command::new("timeout")
+                    .args(["2", "wl-paste", "--no-newline", "--type", "text/plain"])
+                    .output()
+                    && out.status.success()
+                {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    match integrations::keep_note(&text, "note") {
+                        Ok(_) => self.say("Kept the clipboard as a breadpad note"),
+                        Err(e) => self.say(&e),
+                    }
+                } else {
+                    self.say("The clipboard has no text to keep");
+                }
+            }
+            "aside" => self.entry("Ask a side question", "", Entry::Aside),
             "shell" => self.open_shell(arg),
             "subagent" => self.go(arg),
             "show-active" => {
@@ -2566,7 +3102,13 @@ impl App {
             }
             "shut" => self.shut(),
             "send" => self.send(),
-            "attach" => self.entry("Attach a file: its path", "", Entry::Attach),
+            "attach" => {
+                if self.config.breadbin.picker && has_program("breadbin") {
+                    self.pick_attachments();
+                } else {
+                    self.entry("Attach a file: its path", "", Entry::Attach);
+                }
+            }
             "move" => self.entry(
                 "Work in which folder?",
                 &short(&self.folder_here()),
@@ -2945,6 +3487,57 @@ fn spent(since: u64) -> String {
     }
 }
 
+fn project_name(folder: &str) -> String {
+    if folder == home() {
+        "~".into()
+    } else {
+        base_name(folder)
+    }
+}
+
+fn base_name(path: &str) -> String {
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(path)
+        .to_owned()
+}
+
+fn has_program(name: &str) -> bool {
+    if let Some(chosen) = std::env::var_os("BREADBIN").filter(|_| name == "breadbin") {
+        return std::path::Path::new(&chosen).is_file();
+    }
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            let full = dir.join(name);
+            full.is_file()
+                && std::fs::metadata(&full)
+                    .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0)
+                    .unwrap_or(false)
+        })
+    })
+}
+
+fn state_folder() -> std::path::PathBuf {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| std::path::PathBuf::from(home()).join(".local/state"));
+    base.join("breadcode")
+}
+
+fn todos_file() -> std::path::PathBuf {
+    state_folder().join("todos.json")
+}
+
+fn load_todos() -> HashMap<String, Vec<TodoItem>> {
+    std::fs::read(todos_file())
+        .ok()
+        .and_then(|t| serde_json::from_slice(&t).ok())
+        .unwrap_or_default()
+}
+
 fn tabs_file() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
@@ -3034,6 +3627,27 @@ const OWN: &[Own] = &[
     own("Change how much of each step is shown", "detail", 'v', ""),
     own("Load earlier messages", "earlier", ' ', ""),
     own("Attach a file", "attach", ' ', ""),
-    own("Show or hide the sidebar", "sidebar", 'b', ""),
+    own(
+        "Show or hide the sessions sidebar",
+        "sessions-panel",
+        'b',
+        "",
+    ),
+    own("Show or hide the details panel", "sidebar", 'i', ""),
+    own(
+        "Keep the last reply as a breadpad note",
+        "keep-note",
+        'k',
+        "",
+    ),
+    own(
+        "Keep the clipboard as a breadpad note",
+        "keep-clipboard",
+        ' ',
+        "",
+    ),
+    own("Show the changed files", "diff", 'd', "diff"),
+    own("Add a todo", "add-todo", ' ', ""),
+    own("Ask a side question (/btw)", "aside", ' ', "btw"),
     own("Close tab", "close-here", 'w', ""),
 ];

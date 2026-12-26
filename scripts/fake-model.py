@@ -26,6 +26,7 @@ CALLS = {
     "picture": ("read", {"path": "picture.png"}),
     "background": ("shell", {"command": "sleep 6; echo finished in the background"}),
     "start a child": ("subagent", {"agent": "general", "description": "Active child", "prompt": "slow 180"}),
+    "write a file": ("write", {"path": os.path.join(os.environ.get("RUN", "/tmp"), "work", "created.txt"), "content": "one\ntwo\n"}),
 }
 
 
@@ -67,8 +68,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ) :
             ]
         )
-        word = next((w for w in CALLS if w in said), None)
+        word = None if "side question" in said.lower() else next((w for w in CALLS if w in said), None)
         if word == "background" and "start a background one" not in said:
+            word = None
+        if word == "write a file" and "write a file" not in said:
             word = None
         try:
             if (
@@ -103,6 +106,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 for n in range(steps):
                     send({"content": f"word{n} "})
                     time.sleep(0.05)
+                send({}, "stop")
+            elif "side question" in said.lower():
+                text = "A side answer."
+                for i in range(0, len(text), 5):
+                    send({"content": text[i : i + 5]})
+                    time.sleep(0.01)
                 send({}, "stop")
             else:
                 text = REPLY if offered else "A test title"

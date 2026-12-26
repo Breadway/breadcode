@@ -56,6 +56,22 @@ export struct Active {
     icon: string,
 }
 
+export struct NavRow {
+    id: string,
+    kind: string,
+    title: string,
+    note: string,
+    state: int,
+    here: bool,
+    open: bool,
+}
+
+export struct Todo {
+    id: string,
+    text: string,
+    done: bool,
+}
+
 export struct Sidebar {
     title: string,
     folder: string,
@@ -64,6 +80,8 @@ export struct Sidebar {
     guard: string,
     guard-note: string,
     active: [Active],
+    todos: [Todo],
+    files: [Item],
     subagents: [Item],
     limits: [Limit],
     mcp: [Server],
@@ -191,6 +209,63 @@ component Aside inherits Rectangle {
                     }
                 }
             }
+            Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Glyph { name: "check"; tint: Theme.accent; } }
+                        Words { text: "Todos"; horizontal-stretch: 1; }
+                        Button { icon: "plus"; small: true; label: "Add a todo"; clicked => { Do.run("add-todo", ""); } }
+                    }
+                    if data.todos.length == 0: Note { text: "Nothing planned in this session yet."; wrap: word-wrap; }
+                    for todo in data.todos: Rectangle {
+                        height: 32px;
+                        border-radius: Theme.control;
+                        background: todo-press.has-hover ? Theme.raise2 : transparent;
+                        animate background { duration: 130ms; }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 4px;
+                            spacing: 8px;
+                            Rectangle {
+                                width: 16px; height: 16px; border-radius: 5px;
+                                border-width: 1px;
+                                border-color: todo.done ? Theme.accent : Theme.line-rest;
+                                background: todo.done ? Theme.accent : transparent;
+                                if todo.done: Glyph { x: 2px; y: 2px; name: "check"; size: 12px; tint: Theme.on; }
+                            }
+                            Words { text: todo.text; overflow: elide; horizontal-stretch: 1; color: todo.done ? Theme.mute : Theme.fg; }
+                            Button { icon: "x"; small: true; ink: Theme.mute; label: "Remove todo"; clicked => { Do.run("remove-todo", todo.id); } }
+                        }
+                        todo-press := Press { label: todo.text; clicked => { Do.run("toggle-todo", todo.id); } }
+                    }
+                }
+            }
+            if data.files.length > 0: Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Glyph { name: "diff"; tint: Theme.accent; } }
+                        Words { text: "Changed files"; horizontal-stretch: 1; }
+                        Note { text: data.files.length + " files"; }
+                    }
+                    for file in data.files: Row {
+                        label: "Show diff for " + file.text;
+                        clicked => { Do.run("diff", file.id); }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 8px;
+                            Words { text: file.text; overflow: elide; horizontal-stretch: 1; }
+                            Note { text: file.note; }
+                        }
+                    }
+                }
+            }
             if data.context != "": Card {
                 VerticalLayout {
                     padding: 14px;
@@ -297,6 +372,50 @@ component Aside inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+component NavPanel inherits Rectangle {
+    in property <[NavRow]> data;
+    in property <bool> narrow;
+    width: 272px;
+    background: Theme.raise;
+    ScrollView {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 3px;
+            alignment: start;
+            HorizontalLayout {
+                padding-bottom: 6px;
+                spacing: 6px;
+                Words { text: "Sessions"; font-size: Theme.heading; horizontal-stretch: 1; }
+                if root.narrow: Button { icon: "x"; small: true; label: "Close sessions"; clicked => { Do.run("sessions-panel", ""); } }
+                Button { icon: "plus"; small: true; primary: true; label: "New session"; clicked => { Do.run("new", ""); } }
+            }
+            for row in root.data: Rectangle {
+                height: row.kind == "project" ? 34px : 40px;
+                border-radius: Theme.control;
+                background: row.here ? Theme.raise2 : nav-press.has-hover ? Theme.bg : transparent;
+                animate background { duration: 130ms; }
+                HorizontalLayout {
+                    padding-left: row.kind == "project" ? 4px : 14px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    if row.kind == "project": VerticalLayout { alignment: center; Glyph { name: row.open ? "open" : "chev"; size: 12px; tint: Theme.mute; } }
+                    if row.kind == "session": VerticalLayout { alignment: center; Dot { state: row.state; pulse: false; } }
+                    if row.kind == "project": Words { text: row.title; overflow: elide; horizontal-stretch: 1; font-size: Theme.note; color: Theme.mute; }
+                    if row.kind == "project": Note { text: row.note; }
+                    if row.kind == "session": VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        horizontal-stretch: 1;
+                        Words { text: row.title; overflow: elide; color: row.here ? Theme.fg : Theme.fg; }
+                        Note { text: row.note; overflow: elide; }
+                    }
+                }
+                nav-press := Press { label: row.title; clicked => { Do.run(row.kind == "project" ? "project" : "session", row.id); } }
             }
         }
     }
@@ -474,6 +593,8 @@ component StartAction inherits Card {
 
 export component Main inherits Window {
     in property <[Tab]> tabs;
+    in property <[NavRow]> nav;
+    in property <bool> show-sessions: true;
     in property <[UiRow]> rows;
     in property <Sidebar> sidebar;
     in property <Prompt> prompt;
@@ -487,8 +608,11 @@ export component Main inherits Window {
     in property <string> toast;
     in property <string> leader;
 
-    // "list", "guard", "image" or nothing.
+    // "list", "guard", "image", "shell", "diff" or nothing.
     in property <string> dialog;
+    in property <string> diff-text;
+    pure callback accepts-transfer(data-transfer) -> bool;
+    callback takes-transfer(data-transfer);
     in property <string> dialog-title;
     in property <[Item]> items;
     in property <[Item]> suggestions;
@@ -499,6 +623,8 @@ export component Main inherits Window {
     in property <string> guard-own;
     in property <image> picture;
     in property <string> shell-output;
+    in property <string> aside-question;
+    in property <styled-text> aside-answer;
     property <bool> pulse: false;
     in-out property <string> query <=> search.text;
     in-out property <string> draft <=> composer.text;
@@ -539,6 +665,7 @@ export component Main inherits Window {
         HorizontalLayout {
             x: 0px;
             width: parent.width;
+            if root.show-sessions && !root.narrow: NavPanel { data: root.nav; narrow: root.narrow; }
             VerticalLayout {
                 horizontal-stretch: 1;
                 HorizontalLayout {
@@ -598,6 +725,7 @@ export component Main inherits Window {
                         }
                         Button { icon: "plus"; label: "New session"; clicked => { Do.run("new", ""); } }
                     }
+                    Button { icon: "panel-left"; label: "Sessions sidebar"; on: root.show-sessions; clicked => { Do.run("sessions-panel", ""); } }
                     Button { icon: "search"; label: "Sessions"; clicked => { Do.run("sessions", ""); } }
                     Button { icon: "panel"; label: "Session details"; on: root.show-sidebar; clicked => { Do.run("sidebar", ""); } }
                 }
@@ -671,6 +799,22 @@ export component Main inherits Window {
             Aside { x: 8px; width: parent.width - 12px; data: root.sidebar; pulse: root.pulse; narrow: root.narrow; }
         }
 
+        if root.show-sessions && root.narrow: Rectangle {
+            x: 0px; y: 50px; width: parent.width; height: parent.height - 50px;
+            background: Theme.shade;
+            TouchArea { clicked => { Do.run("sessions-panel", ""); } }
+        }
+        if root.show-sessions && root.narrow: Rectangle {
+            x: 0px; y: 50px; width: min(300px, parent.width - 32px); height: parent.height - 58px;
+            background: Theme.bg;
+            border-radius: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line-rest;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: Theme.shade;
+            clip: true;
+            NavPanel { x: 8px; width: parent.width - 12px; data: root.nav; narrow: root.narrow; }
+        }
         if root.suggestions.length > 0: Card {
             x: composer.absolute-position.x;
             width: composer.width;
@@ -721,8 +865,8 @@ export component Main inherits Window {
             Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: max(12px, min(parent.height * 0.1, parent.height - self.height - 12px));
-                width: min(parent.width - 24px, root.dialog == "image" ? parent.width - 48px : root.dialog == "shell" ? 760px : 640px);
-                height: root.dialog == "image" ? parent.height - 48px : root.dialog == "shell" ? min(parent.height - 24px, parent.height * 0.7) : min(parent.height - 24px, min(600px, (root.dialog == "guard" ? 312px : 162px) + root.items.length * 40px));
+                width: min(parent.width - 24px, root.dialog == "image" ? parent.width - 48px : root.dialog == "shell" || root.dialog == "diff" || root.dialog == "aside" ? 760px : 640px);
+                height: root.dialog == "image" ? parent.height - 48px : root.dialog == "shell" || root.dialog == "diff" || root.dialog == "aside" ? min(parent.height - 24px, parent.height * 0.7) : min(parent.height - 24px, min(600px, (root.dialog == "guard" ? 312px : 162px) + root.items.length * 40px));
                 background: Theme.bg;
                 border-radius: Theme.panel;
                 border-width: 1px;
@@ -741,7 +885,7 @@ export component Main inherits Window {
                     spacing: 10px;
                     HorizontalLayout {
                         spacing: 10px;
-                        VerticalLayout { alignment: center; Glyph { name: root.dialog == "guard" ? "shield" : root.dialog == "shell" ? "term" : "search"; tint: Theme.accent; size: 20px; } }
+                        VerticalLayout { alignment: center; Glyph { name: root.dialog == "guard" ? "shield" : root.dialog == "shell" ? "term" : root.dialog == "diff" ? "diff" : root.dialog == "aside" ? "bulb" : "search"; tint: Theme.accent; size: 20px; } }
                         Words { text: root.dialog-title; font-size: Theme.heading; horizontal-stretch: 1; }
                         Button { icon: "x"; label: "Close"; small: true; clicked => { Do.run("shut", ""); } }
                     }
@@ -788,9 +932,52 @@ export component Main inherits Window {
                             }
                         }
                     }
-                    if root.dialog == "shell": HorizontalLayout {
+                    if root.dialog == "diff": Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.raise;
+                        border-radius: 12px;
+                        ScrollView {
+                            VerticalLayout {
+                                padding: 14px;
+                                Mono { text: root.diff-text; color: Theme.fg; }
+                            }
+                        }
+                    }
+                    if root.dialog == "aside": VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+                        Rectangle {
+                            background: Theme.raise;
+                            border-radius: Theme.card;
+                            VerticalLayout {
+                                padding: 14px;
+                                Note { text: "Side question"; }
+                                Words { text: root.aside-question; wrap: word-wrap; color: Theme.fg; }
+                            }
+                        }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 4px;
+                                StyledText {
+                                    text: root.aside-answer;
+                                    width: 100%;
+                                    default-color: Theme.fg;
+                                    default-font-family: Theme.font;
+                                    default-font-size: Theme.reading;
+                                    link-color: Theme.accent;
+                                    selectable: true;
+                                    selection-background-color: Theme.accent;
+                                    selection-foreground-color: Theme.on;
+                                    link-clicked(url) => { Do.run("link", url); }
+                                }
+                            }
+                        }
+                        Note { text: "One-shot answer from the session's context. Not added to the conversation."; }
+                    }
+                    if root.dialog == "shell" || root.dialog == "diff" || root.dialog == "aside": HorizontalLayout {
                         spacing: 8px;
-                        Note { text: "Updates live while the shell is running"; horizontal-stretch: 1; }
+                        Note { text: root.dialog == "shell" ? "Updates live while the shell is running" : root.dialog == "diff" ? "Read from the session's tool output" : ""; horizontal-stretch: 1; }
                         Button { text: "Done"; primary: true; clicked => { Do.run("shut", ""); } }
                     }
                     chosen := ListView {
@@ -827,6 +1014,32 @@ export component Main inherits Window {
             }
         }
 
+        drop := DropArea {
+            x: 0px; y: 0px; width: 100%; height: 100%;
+            can-drop(event) => { root.accepts-transfer(event.data) ? DragAction.copy : DragAction.none }
+            dropped(event) => { root.takes-transfer(event.data); return event.proposed-action; }
+        }
+        if drop.has-drag: Rectangle {
+            x: 0px; y: 0px; width: 100%; height: 100%;
+            background: Theme.accent.with-alpha(0.12);
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 300px; height: 72px;
+                background: Theme.bg;
+                border-radius: Theme.panel;
+                border-width: 2px;
+                border-color: Theme.accent;
+                drop-shadow-blur: 16px;
+                drop-shadow-color: Theme.shade;
+                HorizontalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    VerticalLayout { alignment: center; Glyph { name: "clip"; tint: Theme.accent; size: 24px; } }
+                    VerticalLayout { alignment: center; Words { text: "Drop to attach"; } Note { text: "Files, pictures, or text for this prompt"; } }
+                }
+            }
+        }
         if root.toast != "": Rectangle {
             x: parent.width - self.width - 20px;
             y: parent.height - self.height - 150px;

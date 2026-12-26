@@ -3,27 +3,61 @@
 A native frontend for [OpenCode](https://opencode.ai), built for Knead and
 Bread OS.
 
-**Status: native prototype.** Build and run with `cargo run --locked -p breadcode`.
-It uses the OpenCode V2 service and real sessions. Run from the directory you
-want to work in. Use Ctrl+P for commands, Ctrl+X then N for a new session,
-Ctrl+X then L for sessions, or Ctrl+X then B for the sidebar.
+**Status: first version.** Build and run with `cargo run --locked -p breadcode`
+or start it in a folder with `breadcode [FOLDER]`. It uses the OpenCode V2
+service and real sessions.
 
-Enter steers the current turn at the next model call. Shift+Enter inserts a
-newline. Ctrl+B sends eligible foreground tools into the background. Running shells
-and subagents appear under Active in the sidebar; click one to see a shell's
-live output or open a subagent's session. Paste an image with
-Ctrl+V on Wayland (`wl-paste` from wl-clipboard), or attach a file by path.
-Ctrl+X then J opens jev-guard controls when the plugin is installed.
+- **Sessions and projects** are in the left sidebar (Ctrl+X then B). The right
+  sidebar (Ctrl+X then I) has running shells and subagents, todos, changed files,
+  context, jev-guard and usage limits. Click a running shell for live output, or
+  a subagent for its session. Ctrl+X then L searches all sessions.
+- **The transcript** folds steps, shows tool calls, diffs, images and Markdown.
+  Ctrl+X then V cycles folded, every step, or every step opened. Ctrl+X then D
+  opens the changed files and diffs.
+- **The prompt** grows as you write. `/` lists commands and skills, `@` searches
+  files (`@path` mention), `!` runs a shell command. `/btw question` asks a
+  side question from the session context without adding to the conversation.
+  `/jev-mode autonomous|supervised` changes the guard mode. Enter steers the
+  turn at the next model call; Shift+Enter starts a new line. Ctrl+B puts active
+  foreground tools in the background. Ctrl+V pastes a clipboard image or copied
+  files; dropping files, pictures or text onto the window attaches them too.
+- **Bread OS** integration: Knead scenes reopen windows in their folder; breadd
+  hears `bread.code.session.started`, `.finished` and `.needs_you`; breadbin
+  chooses attachments when available; replies or the clipboard can be kept as
+  breadpad notes; Knead search finds breadcode sessions over the session index
+  and `breadcode:<id>` action. The `breadcode` window socket accepts
+  `{"request":"open","session":"<id>"}`.
+- **Settings** are read from `~/.config/breadcode/config.toml` (all optional):
 
-Run `cargo test --locked` for the core tests. After `cargo build --locked`, run
+  ```toml
+  [window]
+  sidebar = true          # sessions and projects panel
+  details = true          # right sidebar
+  width = 1280
+  height = 800
+  detail = "grouped"      # grouped, steps, open
+
+  [appearance]
+  font = ""               # empty keeps Knead's font
+  mono = ""
+
+  [breadd]
+  events = true
+
+  [breadbin]
+  picker = true
+
+  [breadpad]
+  notes = true
+  ```
+
+Run `cargo test --locked` for the unit tests. After `cargo build --locked`, run
 `scripts/test-window.sh` for the native window test. It needs Linux user and
 network namespaces, Sway, xkbcli, wl-clipboard, curl, Python with Pillow and
 OpenCode. Set `GUARD` to the plugin directory to exercise guard controls too.
 
-[mockup.html](mockup.html) is a design reference for how it should look and
-work; none of its code goes into the app. Open it in a browser. It holds one
-example session. Run `scripts/mockup-data.py` to see it with your own, which
-stay on your machine.
+[mockup.html](mockup.html) is the original design reference and is not part of
+the app.
 
 ## Why
 

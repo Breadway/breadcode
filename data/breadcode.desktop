@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=breadcode
+GenericName=Coding agent
+Comment=A native frontend for OpenCode
+Exec=breadcode %f
+Icon=applications-development
+Terminal=false
+StartupNotify=true
+StartupWMClass=breadcode
+Categories=Development;IDE;

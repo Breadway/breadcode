@@ -37,7 +37,7 @@ CODES |= {
     "home": 102,
     "end": 107,
 }
-SHIFTED = {"!": "1"}
+SHIFTED = {"!": "1", "@": "2"}
 
 
 class Keyboard:
@@ -206,6 +206,67 @@ def has(kind, **want):
     )
 
 
+BREADD = []
+
+
+def breadd_server():
+    """A stand-in for breadd that remembers what breadcode tells it."""
+    import socket as sock
+    import threading
+    folder = f"{RUN}/r/bread"
+    os.makedirs(folder, exist_ok=True)
+    path = f"{folder}/breadd.sock"
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    server = sock.socket(sock.AF_UNIX, sock.SOCK_STREAM)
+    server.bind(path)
+    server.listen(64)
+
+    def serve():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            try:
+                line = conn.recv(1 << 20).split(b"\n", 1)[0]
+                if line:
+                    req = json.loads(line)
+                    BREADD.append(req.get("params", {}))
+                conn.sendall(b'{"id":"1","result":{}}\n')
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+
+
+def wait_for(what, test, seconds=8):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return check(what, True)
+        time.sleep(0.1)
+    check(what, False)
+    raise AssertionError(what)
+
+
+def breadpad_notes():
+    path = f"{RUN}/data/breadpad/notes.jsonl"
+    if not os.path.exists(path):
+        return []
+    out = []
+    for line in open(path):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
 def start():
     env = {
         **SCREEN,
@@ -232,7 +293,14 @@ def main(keys, app):
         keys.tap(letter)
 
     until("a new session is offered", lambda s: s["here"] is None)
+    check("config hides the sessions panel", state().get("sessions_open") is False)
+    check("config sets the font", "Noto Sans" in state().get("font", ""), state().get("font"))
     shot("new")
+    lead("b")
+    until("Ctrl+X B opens the sessions panel", lambda s: s["sessions_open"] is True)
+    shot("sessions-panel")
+    lead("b")
+    until("Ctrl+X B closes it again", lambda s: s["sessions_open"] is False)
 
     if state().get("provider") != "fake":
         lead("m")
@@ -262,6 +330,7 @@ def main(keys, app):
     until("the table is laid out", has("code", text="a   b"))
     shot("reply")
     first = state()["here"]
+    until("projects and sessions are listed", lambda s: any(n["kind"] == "project" for n in s["nav"]) and any(n["kind"] == "session" for n in s["nav"]))
 
     lead("v")
     until("every step can be shown", has("command", title="echo hello"))
@@ -270,12 +339,66 @@ def main(keys, app):
     lead("v")
     until("and folded again", lambda s: not rows("command"))
 
+    keys.tap("p", CTRL)
+    until("commands open for adding a todo", lambda s: s["dialog"] == "list")
+    keys.type("add a todo")
+    until("Add a todo is offered", lambda s: any("add a todo" in i.lower() for i in s["items"]), 4)
+    keys.tap("enter")
+    until("todo entry is open", lambda s: s["dialog_title"] == "Add a todo")
+    keys.type("write the docs")
+    keys.tap("enter")
+    until("todo is listed in the sidebar", lambda s: any(t["text"] == "write the docs" for t in s["todos"]))
+
+    keys.type("@pict")
+    until("typing @ asks the server for files", lambda s: any("picture.png" in i for i in s["suggestions_list"]), 6)
+    keys.tap("enter")
+    until("a file mention completes the prompt", lambda s: "picture.png" in s["draft"] and s["draft"].startswith("@"))
+    keys.tap("enter")
+    until("the mention is sent", lambda s: not s["busy"] and any("picture.png" in r["text"] for r in s["rows"] if r["kind"] == "prompt"), 6)
+
+    before_prompts = len(rows("prompt"))
+    prompt("/btw what is next")
+    until("btw shows its answer in a dialog", lambda s: s["dialog"] == "aside" and "A side answer." in s["aside_answer"], 8)
+    check("btw does not add a prompt to the transcript", len(rows("prompt")) == before_prompts)
+    shot("btw")
+    keys.tap("esc")
+    until("btw closes", lambda s: s["dialog"] == "")
+
+    prompt("write a file")
+    until("a written file is listed under changes", lambda s: any("created.txt" in f["path"] for f in s["files"]), 8)
+    until("the write turn is over", lambda s: not s["busy"])
+    lead("d")
+    until("Ctrl+X D opens the diff", lambda s: s["dialog"] == "diff" and "+one" in s["diff_text"], 4)
+    shot("diff")
+    keys.tap("esc")
+    until("diff closes", lambda s: s["dialog"] == "")
+
+    keys.tap("p", CTRL)
+    until("commands open for attaching", lambda s: s["dialog"] == "list")
+    keys.type("attach a file")
+    until("Attach a file is offered", lambda s: any("attach a file" in i.lower() for i in s["items"]), 4)
+    keys.tap("enter")
+    until("breadbin picker attaches the file", lambda s: "picked.txt" in s["attached_names"], 6)
+    prompt("with the picked file")
+    until("picked file reaches the server prompt", lambda s: not s["busy"] and any(
+        any(f.get("name") == "picked.txt" for f in (m.get("files") or []))
+        for m in api(f"/api/session/{first}/message")["data"] if m["type"] == "user"), 6)
+
+    keys.tap("p", CTRL)
+    until("commands open for a note", lambda s: s["dialog"] == "list")
+    keys.type("breadpad")
+    until("Keep as breadpad note is offered", lambda s: any("breadpad" in i.lower() for i in s["items"]), 4)
+    keys.tap("enter")
+    wait_for("the reply is saved as a breadpad note", lambda: any(n.get("type") == "note" and n.get("body") for n in breadpad_notes()), 5)
+    wait_for("breadd heard the session start and finish", lambda: any(e.get("kind") == "bread.code.session.finished" for e in BREADD) and any(e.get("kind") == "bread.code.session.started" for e in BREADD), 5)
+
     prompt("ask a question")
     until(
         "a question is asked",
         lambda s: s["ask"]["kind"] == "question" and "Where" in s["ask"]["title"],
     )
     shot("question")
+    wait_for("breadd heard that the session needs an answer", lambda: any(e.get("kind") == "bread.code.session.needs_you" for e in BREADD), 5)
     prompt("/models")
     until(
         "slash command leaves question pending",
@@ -343,7 +466,7 @@ def main(keys, app):
         4,
     )
     until('background shell stays listed as active', lambda s: any(a['kind']=='shell' and 'sleep 6' in a['title'] for a in s['active']), 4)
-    keys.click(1750, 106)
+    keys.click(1750, 123)
     until('clicking an active shell opens its output', lambda s: s['dialog'] == 'shell' and 'sleep 6' in s['dialog_title'], 5)
     until('output updates live once it finishes', lambda s: s['dialog'] == 'shell' and 'finished in the background' in s['shell_output'], 10)
     shot('shell-output')
@@ -358,7 +481,7 @@ def main(keys, app):
     until('a running subagent is listed as active', lambda s: any(a['kind']=='subagent' for a in s['active']), 10)
     child = next(a['id'] for a in state()['active'] if a['kind']=='subagent')
     shot('active-subagent')
-    keys.click(1750, 106)
+    keys.click(1750, 123)
     until('clicking a subagent opens its session', lambda s: s['here'] == child, 5)
     lead('w')
     until('closing it returns to the first session', lambda s: s['here'] == first and child not in s['tabs'], 4)
@@ -460,6 +583,16 @@ def main(keys, app):
     )
     check("the app is still running", app.poll() is None)
 
+    index = f"{RUN}/r/breadcode/sessions.json"
+    wait_for("breadcode writes its session index for Knead search", lambda: os.path.exists(index) and len(json.load(open(index))) >= 2)
+    other = next(s["id"] for s in json.load(open(index)) if s["id"] != first)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as ask:
+        ask.connect(f"{RUN}/r/breadcode/window.sock")
+        ask.sendall((json.dumps({"request": "open", "session": other}) + "\n").encode())
+    until("the window opens a session asked for over its socket", lambda s: s["here"] == other, 5)
+    lead("w")
+    until("closing it returns to the first session", lambda s: s["here"] == first and s["tabs"] == [first], 4)
+
     app.terminate()
     app.wait()
     os.remove(STATE)
@@ -470,6 +603,7 @@ def main(keys, app):
     again.wait()
 
 
+breadd_server()
 app = start()
 try:
     time.sleep(1.5)
@@ -480,5 +614,7 @@ finally:
         said = f.read()
     if "panicked" in said:
         check("nothing panicked", False, said[:2000])
+    if os.environ.get("SHOWLOG"):
+        print("APP LOG:\n" + "\n".join(said.splitlines()[-25:]))
 print("failed", FAILED)
 sys.exit(1 if FAILED else 0)
