@@ -230,29 +230,69 @@ export component Transcript inherits Rectangle {
     in property <[UiRow]> rows;
     // Follow what arrives, until the reader scrolls up.
     in-out property <bool> stick: true;
-    property <length> end: min(0px, list.visible-height - list.content-height);
+    out property <bool> at-end: list.content-y <= min(0px, list.visible-height - list.content-height) + 2px;
+    property <bool> moving: false;
 
     public function to-end() {
+        root.moving = false;
         root.stick = true;
-        list.content-y = root.end;
+        list.content-y = min(0px, list.visible-height - list.content-height);
     }
     public function to-start() {
+        root.moving = false;
         root.stick = false;
         list.content-y = 0;
     }
     public function page(by: float) {
-        list.content-y = clamp(list.content-y - by * list.visible-height, root.end, 0px);
-        root.stick = list.content-y <= root.end + 1px;
+        root.moving = false;
+        list.content-y = clamp(
+            list.content-y - by * list.visible-height,
+            min(0px, list.visible-height - list.content-height),
+            0px
+        );
+        root.stick = list.content-y <= min(0px, list.visible-height - list.content-height) + 2px;
+    }
+
+    // A wheel scroll moves content-y over several frames. Wait for it to
+    // settle before deciding whether the reader is at the bottom again.
+    settle := Timer {
+        interval: 150ms;
+        running: false;
+        triggered => {
+            root.moving = false;
+            root.stick = list.content-y <= min(0px, list.visible-height - list.content-height) + 2px;
+        }
     }
 
     list := ListView {
         x: (parent.width - self.width) / 2;
         width: min(parent.width - 16px, 960px);
-        changed content-height => { if root.stick { self.content-y = root.end; } }
-        changed visible-height => { if root.stick { self.content-y = root.end; } }
-        // Watch the position itself: wheel scrolling animates it over several
-        // frames, so checking only the wheel event races against the animation.
-        changed content-y => { root.stick = self.content-y <= root.end + 1px; }
+        // Read the scroll range directly from the list in these handlers:
+        // a cached copy can still hold the previous height while
+        // content-height is changing.
+        changed content-height => {
+            if root.stick && !root.moving {
+                self.content-y = min(0px, self.visible-height - self.content-height);
+            }
+        }
+        changed visible-height => {
+            if root.stick && !root.moving {
+                self.content-y = min(0px, self.visible-height - self.content-height);
+            }
+        }
+        // The list adjusts content-y on its own while rows settle. Only use
+        // user scroll events (scrolled) to stop following; re-engage whenever
+        // the list arrives back at the bottom.
+        changed content-y => {
+            if !root.moving && self.content-y <= min(0px, self.visible-height - self.content-height) + 2px {
+                root.stick = true;
+            }
+        }
+        scrolled => {
+            root.moving = true;
+            root.stick = false;
+            settle.restart();
+        }
         for row in root.rows: Line {
             width: list.visible-width;
             data: row;

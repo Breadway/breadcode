@@ -573,6 +573,7 @@ export component Main inherits Window {
     in-out property <string> draft <=> composer.text;
     out property <int> cursor: composer.cursor;
     out property <bool> following: transcript.stick;
+    out property <bool> at-end: transcript.at-end;
 
     public function focus-prompt() { composer.take-keys(); }
     public function focus-dialog() { search.focus(); }

@@ -36,6 +36,8 @@ CODES |= {
     "/": 53,
     "home": 102,
     "end": 107,
+    "pageup": 104,
+    "pagedown": 109,
 }
 SHIFTED = {"!": "1", "@": "2"}
 
@@ -522,6 +524,20 @@ def main(keys, app):
         ),
     )
     until("the turn is over", lambda s: not s["busy"], 40)
+    until("the feed follows the latest reply", lambda s: s["following"] is True and s["at_end"] is True, 5)
+    keys.tap("pageup")
+    until("scrolling up stops following", lambda s: s["following"] is False and s["at_end"] is False, 4)
+    shot("scrolled-up")
+    for _ in range(20):
+        if state().get("following") and state().get("at_end"):
+            break
+        keys.tap("pagedown")
+        time.sleep(0.1)
+    until("returning to the bottom follows again", lambda s: s["following"] is True and s["at_end"] is True, 5)
+    prompt("slow 40")
+    until("a short streaming reply starts", lambda s: s["busy"] and any("word1 " in r["text"] for r in s["rows"]), 5)
+    until("new words follow without scrolling", lambda s: s["busy"] and s["following"] and s["at_end"] and any("word20 " in r["text"] for r in s["rows"]), 6)
+    until("the short reply finishes at the bottom", lambda s: not s["busy"] and s["following"] and s["at_end"], 10)
 
     lead("n")
     until("another session", lambda s: s["here"] is None)
@@ -548,6 +564,13 @@ def main(keys, app):
     shot("models")
     keys.tap("esc")
     until("escape shuts the list", lambda s: not s["dialog"])
+
+    keys.type("/resume")
+    until("typing /resume suggests the session-switch command", lambda s: any("/resume" in i for i in s["suggestions_list"]), 4)
+    keys.tap("enter")
+    until("/resume opens the session list", lambda s: s["dialog"] == "list" and s["dialog_title"] == "Sessions" and len(s["items"]) >= 2, 4)
+    keys.tap("esc")
+    until("resume list closes", lambda s: not s["dialog"])
 
     if os.environ.get("GUARD"):
         until("the guard's mode is shown", lambda s: s["guard"] == "supervised")

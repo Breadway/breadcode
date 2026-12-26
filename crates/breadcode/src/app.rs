@@ -1843,6 +1843,7 @@ impl App {
             "shell_output": self.shell_output,
             "sessions_open": self.sessions_open,
             "following": ui.get_following(),
+            "at_end": ui.get_at_end(),
             "nav": ui.get_nav().iter().map(|n| json!({"kind": n.kind.as_str(), "id": n.id.as_str(), "title": n.title.as_str()})).collect::<Vec<_>>(),
             "todos": ui.get_sidebar().todos.iter().map(|t| json!({"text": t.text.as_str(), "done": t.done})).collect::<Vec<_>>(),
             "files": ui.get_sidebar().files.iter().map(|f| json!({"path": f.id.as_str(), "text": f.text.as_str(), "note": f.note.as_str()})).collect::<Vec<_>>(),
@@ -2050,6 +2051,10 @@ impl App {
         let choices = OWN
             .iter()
             .map(|c| (c.slash, c.name))
+            .chain(SLASH_ALIASES.iter().map(|(alias, what)| {
+                let name = OWN.iter().find(|c| c.what == *what).map_or("", |c| c.name);
+                (*alias, name)
+            }))
             .chain(
                 self.commands
                     .iter()
@@ -2131,7 +2136,7 @@ impl App {
                     _ => self.say("Use supervised, autonomous or default"),
                 };
             }
-            if let Some(own) = OWN.iter().find(|c| c.slash == name && !c.slash.is_empty()) {
+            if let Some(own) = slash_own(name) {
                 return self.run(own.what, "");
             }
             if !self.commands.iter().any(|c| c["name"] == name)
@@ -3411,6 +3416,7 @@ impl App {
         }
         if is(Key::PageUp) || is(Key::PageDown) {
             ui.invoke_page(if is(Key::PageUp) { -0.9 } else { 0.9 });
+            self.record();
             return true;
         }
         if empty && (is(Key::Home) || is(Key::End)) {
@@ -3419,6 +3425,7 @@ impl App {
             } else {
                 ui.invoke_to_end();
             }
+            self.record();
             return true;
         }
         if (is(Key::UpArrow) && (empty || self.history_at.is_some()))
@@ -3575,6 +3582,20 @@ fn guard_say(mode: &str) -> &'static str {
     }
 }
 
+/// Other names OpenCode gives to the same slash command.
+const SLASH_ALIASES: &[(&str, &str)] = &[("resume", "sessions"), ("continue", "sessions")];
+
+fn slash_own(name: &str) -> Option<&'static Own> {
+    OWN.iter()
+        .find(|c| !c.slash.is_empty() && c.slash == name)
+        .or_else(|| {
+            SLASH_ALIASES
+                .iter()
+                .find(|(alias, _)| *alias == name)
+                .and_then(|(_, what)| OWN.iter().find(|c| c.what == *what))
+        })
+}
+
 /// breadcode's own commands. Letters are pressed after Ctrl+X, as in OpenCode.
 struct Own {
     name: &'static str,
@@ -3652,3 +3673,16 @@ const OWN: &[Own] = &[
     own("Ask a side question (/btw)", "aside", ' ', "btw"),
     own("Close tab", "close-here", 'w', ""),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resume_and_continue_switch_sessions() {
+        assert_eq!(slash_own("sessions").unwrap().what, "sessions");
+        assert_eq!(slash_own("resume").unwrap().what, "sessions");
+        assert_eq!(slash_own("continue").unwrap().what, "sessions");
+        assert!(slash_own("nope").is_none());
+    }
+}

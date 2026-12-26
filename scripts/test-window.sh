@@ -85,5 +85,10 @@ for _ in $(seq 200); do
     curl -sf -u opencode:test "http://127.0.0.1:$SERVER_PORT/api/info" >/dev/null && break
     sleep 0.1
 done
+# The server starts listening before its configured providers are ready.
+for _ in $(seq 100); do
+    curl -sf -u opencode:test "http://127.0.0.1:$SERVER_PORT/api/model?directory=$run/work" | grep -q 'fake-1' && break
+    sleep 0.1
+done
 
 python3 -u "$SCRIPT"
