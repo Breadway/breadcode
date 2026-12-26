@@ -1,0 +1,3039 @@
+//! What the window shows, and what is done about what is pressed in it.
+//!
+//! Everything lives on the window's thread. Requests are made on other threads,
+//! which hand their answers back to be applied here.
+
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    process::{Command, Stdio},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use base64::{Engine, prelude::BASE64_STANDARD};
+use breadcode_core::{
+    api::{self, Server as Api},
+    asks::Asks,
+    session::{self, Change, Session},
+    view::{self, Row, Show},
+};
+use serde_json::{Value, json};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, StyledText, VecModel, platform::Key};
+
+use crate::{Active, Ask, Item, Limit, Main, Prompt, Server, Sidebar, Tab, Theme, UiRow};
+
+/// The most the server hands over at once.
+const PAGE: usize = 200;
+
+#[derive(Default)]
+struct Open {
+    session: Session,
+    /// Where the messages before these are.
+    older: Option<String>,
+    loaded: bool,
+    loading: bool,
+    /// Asked again while loading.
+    stale: bool,
+    guard: Option<Value>,
+    children: Vec<Value>,
+}
+
+enum Then {
+    Send,
+    Shell,
+    Command(String),
+}
+
+/// What Enter does in the dialog.
+#[derive(Clone)]
+enum Entry {
+    Rename,
+    Folder,
+    Attach,
+}
+
+#[derive(Default)]
+struct Dialog {
+    /// "list", "guard", "image" or nothing.
+    kind: &'static str,
+    title: String,
+    /// What can be chosen, each with what choosing it does.
+    all: Vec<(Item, Act)>,
+    shown: Vec<usize>,
+    at: usize,
+    entry: Option<Entry>,
+}
+
+#[derive(Clone)]
+enum Act {
+    Run(&'static str, String),
+    Model(String, String),
+    Agent(String),
+    Variant(String),
+    Slash(String),
+    Jump(String),
+}
+
+pub struct App {
+    ui: slint::Weak<Main>,
+    api: Api,
+    /// Session details as the server lists them, newest first.
+    list: Vec<Value>,
+    /// Every session, children included.
+    sessions: Vec<Value>,
+    /// Running shells in this folder.
+    shells: Vec<Value>,
+    /// Polled while a shell's output is open.
+    shell_open: Option<(String, String)>,
+    shell_output: String,
+    open: HashMap<String, Open>,
+    tabs: Vec<String>,
+    restored: bool,
+    /// None while writing the first prompt of a new session.
+    here: Option<String>,
+    active: HashSet<String>,
+    asks: Asks,
+    folder: String,
+    agent: String,
+    model: Value,
+    models: Vec<Value>,
+    providers: HashMap<String, String>,
+    agents: Vec<Value>,
+    commands: Vec<Value>,
+    skills: Vec<Value>,
+    mcp: Vec<Value>,
+    mcp_open: bool,
+    limits: Vec<Limit>,
+    unfolded: HashSet<String>,
+    detail: u8,
+    rows: Vec<Row>,
+    model_rows: Rc<VecModel<UiRow>>,
+    pictures: HashMap<String, slint::Image>,
+    dialog: Dialog,
+    attached: Vec<(String, String)>,
+    draft_files: HashMap<String, Vec<(String, String)>>,
+    drafts: HashMap<String, String>,
+    history: Vec<String>,
+    history_at: Option<usize>,
+    suggestions: Vec<Item>,
+    suggestion: usize,
+    chosen: Vec<String>,
+    escaped: Option<Instant>,
+    leader: bool,
+    sidebar: bool,
+    dirty: bool,
+    toast_timer: slint::Timer,
+    redraw_timer: slint::Timer,
+    limits_timer: slint::Timer,
+    tick_timer: slint::Timer,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Do something with the app, on its thread.
+pub fn with(work: impl FnOnce(&mut App)) {
+    APP.with(|app| {
+        if let Ok(mut app) = app.try_borrow_mut()
+            && let Some(app) = app.as_mut()
+        {
+            work(app);
+        }
+    });
+}
+
+fn back(work: impl FnOnce(&mut App) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with(work));
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn model_of<T: Clone + 'static>(list: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(list))
+}
+
+fn item(
+    id: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+) -> Item {
+    Item {
+        id: id.into(),
+        text: text.into(),
+        note: note.into(),
+        ..Item::default()
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn ago(then: u64) -> String {
+    let minutes = now_ms().saturating_sub(then) / 60_000;
+    match minutes {
+        0 => "now".into(),
+        1..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn home() -> String {
+    std::env::var("HOME").unwrap_or_else(|_| "/".into())
+}
+
+fn short(folder: &str) -> String {
+    match folder.strip_prefix(&home()) {
+        Some(rest) => format!("~{rest}"),
+        None => folder.into(),
+    }
+}
+
+fn capital(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default()
+}
+
+/// Run a program without waiting for it here.
+fn launch(program: &str, args: &[&str]) {
+    if let Ok(mut child) = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+impl App {
+    pub fn start(ui: &Main, api: Api) {
+        let model_rows = Rc::new(VecModel::default());
+        ui.set_rows(ModelRc::from(model_rows.clone()));
+        let folder = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| home());
+        let app = App {
+            ui: ui.as_weak(),
+            api,
+            list: Vec::new(),
+            sessions: Vec::new(),
+            shells: Vec::new(),
+            shell_open: None,
+            shell_output: String::new(),
+            open: HashMap::new(),
+            tabs: Vec::new(),
+            restored: false,
+            here: None,
+            active: HashSet::new(),
+            asks: Asks::default(),
+            folder,
+            agent: "build".into(),
+            model: Value::Null,
+            models: Vec::new(),
+            providers: HashMap::new(),
+            agents: Vec::new(),
+            commands: Vec::new(),
+            skills: Vec::new(),
+            mcp: Vec::new(),
+            mcp_open: false,
+            limits: Vec::new(),
+            unfolded: HashSet::new(),
+            detail: 0,
+            rows: Vec::new(),
+            model_rows,
+            pictures: HashMap::new(),
+            dialog: Dialog::default(),
+            attached: Vec::new(),
+            draft_files: HashMap::new(),
+            drafts: HashMap::new(),
+            history: Vec::new(),
+            history_at: None,
+            suggestions: Vec::new(),
+            suggestion: 0,
+            chosen: Vec::new(),
+            escaped: None,
+            leader: false,
+            sidebar: true,
+            dirty: false,
+            toast_timer: slint::Timer::default(),
+            redraw_timer: slint::Timer::default(),
+            limits_timer: slint::Timer::default(),
+            tick_timer: slint::Timer::default(),
+        };
+        let narrow = ui.window().size().width < 1100;
+        let app = {
+            let mut app = app;
+            app.sidebar = !narrow;
+            app
+        };
+        APP.with(|slot| *slot.borrow_mut() = Some(app));
+        with(|app| {
+            app.limits_timer
+                .start(slint::TimerMode::Repeated, Duration::from_secs(120), || {
+                    with(|app| app.load_limits());
+                });
+            app.tick_timer
+                .start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+                    with(|app| app.tick());
+                });
+            app.listen();
+            app.look_around();
+            app.draw();
+        });
+    }
+
+    /// Ask the server on another thread, and use the answer on this one.
+    fn ask<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Api) -> api::Result<T> + Send + 'static,
+        then: impl FnOnce(&mut App, T) + Send + 'static,
+    ) {
+        let api = self.api.clone();
+        std::thread::spawn(move || match work(&api) {
+            Ok(answer) => back(move |app| then(app, answer)),
+            Err(e) => back(move |app| app.say(&e.0)),
+        });
+    }
+
+    /// Tell the server to do something. Its events show what came of it.
+    fn tell(&self, work: impl FnOnce(&Api) -> api::Result<Value> + Send + 'static) {
+        self.ask(work, |_, _| {});
+    }
+
+    fn listen(&self) {
+        let api = self.api.clone();
+        std::thread::spawn(move || {
+            let mut api = api;
+            loop {
+                let ended = api.events(|event| {
+                    back(move |app| app.hear(&event));
+                    true
+                });
+                let why = ended.err().map_or_else(|| "it closed".into(), |e| e.0);
+                back(move |app| app.lost(&why));
+                std::thread::sleep(Duration::from_secs(1));
+                // A restarted server has a new address or password.
+                if let Ok(found) = Api::find() {
+                    api = found;
+                    let fresh = api.clone();
+                    back(move |app| app.api = fresh);
+                }
+            }
+        });
+    }
+
+    fn lost(&mut self, why: &str) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_trouble(format!("Lost the OpenCode server ({why}). Trying again.").into());
+        }
+    }
+
+    /// Everything that events do not bring, or may have brought while unheard.
+    fn look_around(&mut self) {
+        self.load_list();
+        self.load_waiting();
+        self.load_catalogue();
+        self.load_limits();
+        self.load_shells();
+        let ids: Vec<String> = self.open.keys().cloned().collect();
+        for id in ids {
+            self.load(&id);
+        }
+    }
+
+    fn load_list(&self) {
+        self.ask(
+            |api| {
+                let list = api.data("/api/session?limit=200&order=desc")?;
+                let active = api.data("/api/session/active")?;
+                Ok((list, active))
+            },
+            |app, (list, active)| {
+                app.active = active
+                    .as_object()
+                    .map(|o| o.keys().cloned().collect())
+                    .unwrap_or_default();
+                let all = list.as_array().cloned().unwrap_or_default();
+                app.sessions = all.clone();
+                for one in &all {
+                    if let Some(parent) = one["parentID"].as_str() {
+                        app.asks.parent(text(&one["id"]), parent);
+                    }
+                }
+                app.list = all
+                    .into_iter()
+                    .filter(|s| s["parentID"].is_null())
+                    .collect();
+                // Open what was open before, once, at the start.
+                if !app.restored && app.tabs.is_empty() && app.here.is_none() {
+                    app.restored = true;
+                    let known = |id: &String| app.list.iter().any(|s| s["id"] == id.as_str());
+                    let mut kept: Vec<String> = kept_tabs().into_iter().filter(known).collect();
+                    if kept.is_empty() {
+                        kept = app
+                            .list
+                            .iter()
+                            .take(4)
+                            .map(|s| text(&s["id"]).to_owned())
+                            .collect();
+                    }
+                    app.tabs = kept.clone();
+                    if let Some(first) = kept.first() {
+                        app.go(first);
+                    }
+                }
+                for (id, open) in &mut app.open {
+                    open.session.running = app.active.contains(id);
+                }
+                app.draw();
+            },
+        );
+    }
+
+    fn load_waiting(&self) {
+        let folder = self.folder_here();
+        self.ask(
+            move |api| {
+                // Each folder has its own pending requests.
+                let mut folders = vec![folder];
+                for s in api
+                    .data("/api/session?limit=50&order=desc")?
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    let at = text(&s["location"]["directory"]).to_owned();
+                    if !folders.contains(&at) {
+                        folders.push(at);
+                    }
+                }
+                let (mut permissions, mut forms) = (Vec::new(), Vec::new());
+                for folder in folders.iter().take(12) {
+                    let at = api::at(folder);
+                    if let Ok(found) = api.data(&format!("/api/permission/request?{at}")) {
+                        permissions.extend(found.as_array().cloned().unwrap_or_default());
+                    }
+                    if let Ok(found) = api.data(&format!("/api/form?{at}")) {
+                        forms.extend(found.as_array().cloned().unwrap_or_default());
+                    }
+                }
+                Ok((permissions, forms))
+            },
+            |app, (permissions, forms)| {
+                app.asks.load(&permissions, &forms);
+                app.draw();
+            },
+        );
+    }
+
+    fn load_catalogue(&self) {
+        let at = api::at(&self.folder_here());
+        self.ask(
+            move |api| {
+                let get = |what: &str| api.data(&format!("/api/{what}?{at}")).unwrap_or_default();
+                Ok([
+                    get("model"),
+                    get("provider"),
+                    get("agent"),
+                    get("command"),
+                    get("skill"),
+                    get("mcp"),
+                    get("model/default"),
+                ])
+            },
+            |app, [models, providers, agents, commands, skills, mcp, default]| {
+                let list = |v: Value| v.as_array().cloned().unwrap_or_default();
+                app.models = list(models);
+                app.providers = list(providers)
+                    .iter()
+                    .map(|p| (text(&p["id"]).to_owned(), text(&p["name"]).to_owned()))
+                    .collect();
+                app.agents = list(agents)
+                    .into_iter()
+                    .filter(|a| a["hidden"] != true)
+                    .collect();
+                app.commands = list(commands);
+                app.skills = list(skills);
+                app.mcp = list(mcp);
+                if app.model.is_null() && default.is_object() {
+                    app.model = json!({"id": default["id"], "providerID": default["providerID"]});
+                }
+                if app.dialog.kind == "list" && app.dialog.title == "Model" {
+                    let query = app
+                        .ui
+                        .upgrade()
+                        .map(|ui| ui.get_query().to_string())
+                        .unwrap_or_default();
+                    app.models_dialog(&query);
+                }
+                app.draw();
+            },
+        );
+    }
+
+    /// Subscription limits come from the usage-limits plugin and OpenCode.
+    fn load_limits(&self) {
+        let api = self.api.clone();
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let plugin = format!(
+                "{}/.config/opencode/plugins/usage-limits/limits.mjs",
+                home()
+            );
+            let code = "import(process.argv[1]).then(m => m.collectLimits()).then(a => { console.log(JSON.stringify(a)); process.exit(0) })";
+            if std::path::Path::new(&plugin).exists()
+                && let Ok(out) = Command::new("node").args(["-e", code, &plugin]).output()
+                && let Ok(Value::Array(accounts)) = serde_json::from_slice(&out.stdout)
+            {
+                for a in accounts {
+                    let status = text(&a["status"]);
+                    for (n, w) in a["windows"].as_array().into_iter().flatten().enumerate() {
+                        all.push((
+                            text(&a["label"]).to_owned(),
+                            if status == "available" {
+                                String::new()
+                            } else {
+                                status.to_owned()
+                            },
+                            text(&w["label"]).to_owned(),
+                            w["resetAt"].as_u64(),
+                            w["remaining"].as_f64().unwrap_or(0.0),
+                            n == 0,
+                        ));
+                    }
+                }
+            }
+            if all.is_empty()
+                && let Ok(found) = api.data("/api/experimental/usage/limits")
+            {
+                let mut first = true;
+                for (key, name) in [
+                    ("rolling", "5h"),
+                    ("weekly", "Weekly"),
+                    ("monthly", "Monthly"),
+                ] {
+                    let w = &found["go"][key];
+                    if let Some(used) = w["percent"].as_f64() {
+                        all.push((
+                            "OpenCode Go".into(),
+                            String::new(),
+                            name.into(),
+                            w["resetsAt"].as_u64(),
+                            100.0 - used,
+                            first,
+                        ));
+                        first = false;
+                    }
+                }
+            }
+            back(move |app| {
+                app.limits = all
+                    .into_iter()
+                    .map(|(account, status, name, resets, left, first)| Limit {
+                        account: account.into(),
+                        status: status.into(),
+                        name: name.into(),
+                        reset: resets
+                            .map(|at| {
+                                let m = at.saturating_sub(now_ms()) / 60_000;
+                                match m {
+                                    0..60 => format!("resets in {m}m"),
+                                    60..1440 => format!("resets in {}h {}m", m / 60, m % 60),
+                                    _ => format!("resets in {}d {}h", m / 1440, m / 60 % 24),
+                                }
+                            })
+                            .unwrap_or_default()
+                            .into(),
+                        left: left.round() as i32,
+                        first,
+                    })
+                    .collect();
+                app.draw_sidebar();
+            });
+        });
+    }
+
+    fn info(&self, id: &str) -> Option<&Value> {
+        self.list.iter().find(|s| s["id"] == id)
+    }
+
+    fn folder_here(&self) -> String {
+        self.here
+            .as_deref()
+            .and_then(|id| self.info(id))
+            .map(|s| text(&s["location"]["directory"]).to_owned())
+            .unwrap_or_else(|| self.folder.clone())
+    }
+
+    fn agent_here(&self) -> String {
+        self.here
+            .as_deref()
+            .and_then(|id| self.info(id))
+            .and_then(|s| s["agent"].as_str())
+            .unwrap_or(&self.agent)
+            .to_owned()
+    }
+
+    fn model_here(&self) -> Value {
+        self.here
+            .as_deref()
+            .and_then(|id| self.info(id))
+            .map(|s| s["model"].clone())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| self.model.clone())
+    }
+
+    fn found_model(&self, model: &Value) -> Option<&Value> {
+        self.models
+            .iter()
+            .find(|m| m["id"] == model["id"] && m["providerID"] == model["providerID"])
+    }
+
+    fn load(&mut self, id: &str) {
+        let open = self.open.entry(id.to_owned()).or_insert_with(|| Open {
+            session: Session::new(id),
+            ..Open::default()
+        });
+        if open.loading {
+            open.stale = true;
+            return;
+        }
+        open.loading = true;
+        let id = id.to_owned();
+        let asked = id.clone();
+        let api = self.api.clone();
+        std::thread::spawn(move || {
+            let load = || -> api::Result<_> {
+                let info = api.data(&format!("/api/session/{asked}"))?;
+                let page = api.get(&format!(
+                    "/api/session/{asked}/message?limit={PAGE}&order=desc"
+                ))?;
+                let children = api.data(&format!(
+                    "/api/session?parentID={asked}&limit=20&order=desc"
+                ))?;
+                let guard = api
+                    .rpc("jev-guard", "status", json!({"sessionID": asked}))
+                    .ok();
+                Ok((info, page, children, guard))
+            };
+            let answer = load();
+            back(move |app| app.loaded(&id, answer));
+        });
+    }
+
+    /// Running shells and subagents for the open session and its descendants.
+    fn active_items(&self) -> Vec<Active> {
+        let Some(here) = &self.here else {
+            return Vec::new();
+        };
+        let children = self.descendants(here);
+        let mut tree: HashSet<String> =
+            children.iter().map(|c| text(&c["id"]).to_owned()).collect();
+        tree.insert(here.clone());
+        let mut out = Vec::new();
+        let mut shells: Vec<&Value> = self
+            .shells
+            .iter()
+            .filter(|s| {
+                s["status"] == "running" && tree.contains(text(&s["metadata"]["sessionID"]))
+            })
+            .collect();
+        shells.sort_by_key(|s| std::cmp::Reverse(s["time"]["started"].as_u64().unwrap_or(0)));
+        for shell in shells {
+            let started = shell["time"]["started"].as_u64().unwrap_or(0);
+            let sid = text(&shell["metadata"]["sessionID"]);
+            let mut note = spent(started);
+            if sid != here.as_str()
+                && let Some(child) = children.iter().find(|c| text(&c["id"]) == sid)
+            {
+                note = format!("in {} · {note}", text(&child["title"]));
+            }
+            out.push(Active {
+                id: text(&shell["id"]).into(),
+                kind: "shell".into(),
+                title: first_line(text(&shell["command"])).into(),
+                note: note.into(),
+                icon: "term".into(),
+            });
+        }
+        for child in children {
+            let id = text(&child["id"]);
+            if !self.active.contains(id) {
+                continue;
+            }
+            let started = child["time"]["busy"]
+                .as_u64()
+                .or_else(|| child["time"]["updated"].as_u64())
+                .unwrap_or_else(now_ms);
+            let title = match text(&child["title"]) {
+                "" => "Subagent",
+                title => title,
+            };
+            out.push(Active {
+                id: id.into(),
+                kind: "subagent".into(),
+                title: title.into(),
+                note: format!("{} · {}", capital(text(&child["agent"])), spent(started)).into(),
+                icon: "people".into(),
+            });
+        }
+        out
+    }
+
+    /// Child sessions, grandchildren too.
+    fn descendants(&self, parent: &str) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec::new();
+        let mut roots = vec![parent.to_owned()];
+        while let Some(up) = roots.pop() {
+            for s in &self.sessions {
+                if s["parentID"].as_str() == Some(up.as_str())
+                    && !out.iter().any(|have| have["id"] == s["id"])
+                {
+                    roots.push(text(&s["id"]).to_owned());
+                    out.push(s.clone());
+                }
+            }
+        }
+        if out.is_empty()
+            && let Some(open) = self.open.get(parent)
+        {
+            out.extend(open.children.iter().cloned());
+        }
+        out
+    }
+
+    fn load_shells(&self) {
+        let folder = self.folder_here();
+        let at = api::at(&folder);
+        let asked_folder = folder.clone();
+        self.ask(
+            move |api| api.data(&format!("/api/shell?{at}")),
+            move |app, value| {
+                // A later session may have moved on to a different folder.
+                if app.folder_here() != asked_folder {
+                    return;
+                }
+                app.shells = value.as_array().cloned().unwrap_or_default();
+                if let Some(ui) = app.ui.upgrade() {
+                    let active = app.active_items();
+                    app.draw_sidebar_for(&ui, &active);
+                }
+                app.record();
+            },
+        );
+    }
+
+    fn open_shell(&mut self, id: &str) {
+        let Some(shell) = self.shells.iter().find(|s| s["id"] == id).cloned() else {
+            return;
+        };
+        let sid = text(&shell["metadata"]["sessionID"]).to_owned();
+        let folder = self
+            .sessions
+            .iter()
+            .find(|s| text(&s["id"]) == sid)
+            .and_then(|s| s["location"]["directory"].as_str().map(str::to_owned))
+            .or_else(|| {
+                self.info(&sid)
+                    .and_then(|s| s["location"]["directory"].as_str().map(str::to_owned))
+            })
+            .unwrap_or_else(|| self.folder_here());
+        self.shell_open = Some((folder, id.to_owned()));
+        self.shell_output = "Loading output...".into();
+        self.dialog = Dialog {
+            kind: "shell",
+            title: first_line(text(&shell["command"])),
+            ..Dialog::default()
+        };
+        self.show_dialog();
+        self.load_shell_output();
+    }
+
+    fn load_shell_output(&mut self) {
+        let Some((folder, id)) = self.shell_open.clone() else {
+            return;
+        };
+        let at = api::at(&folder);
+        let asked = id.clone();
+        self.ask(
+            move |api| api.data(&format!("/api/shell/{}/output?{at}", api::escape(&asked))),
+            move |app, data| {
+                if app.dialog.kind != "shell"
+                    || app.shell_open.as_ref().map(|(_, open)| open) != Some(&id)
+                {
+                    return;
+                }
+                let out = text(&data["output"]).trim_end().to_owned();
+                app.shell_output = if out.is_empty() {
+                    "No output yet.".into()
+                } else {
+                    out
+                };
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.set_shell_output(app.shell_output.as_str().into());
+                }
+                app.record();
+            },
+        );
+    }
+
+    /// Once a second while shells or subagents run, and for live shell output.
+    fn tick(&mut self) {
+        if !self.active_items().is_empty()
+            && let Some(ui) = self.ui.upgrade()
+        {
+            let items = self.active_items();
+            self.draw_sidebar_for(&ui, &items);
+            self.record();
+        }
+        if self.dialog.kind == "shell" {
+            self.load_shell_output();
+        }
+    }
+
+    fn loaded(&mut self, id: &str, answer: api::Result<(Value, Value, Value, Option<Value>)>) {
+        let running = self.active.contains(id);
+        let Some(open) = self.open.get_mut(id) else {
+            return;
+        };
+        open.loading = false;
+        let again = std::mem::take(&mut open.stale);
+        let (info, mut page, children, guard) = match answer {
+            Ok(found) => found,
+            Err(e) => return self.say(&e.0),
+        };
+        let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
+        let full = messages.len() == PAGE;
+        messages.reverse();
+        // Keep the earlier pages that were asked for.
+        let first = messages.first().map(|m| text(&m["id"]).to_owned());
+        let mut all: Vec<Value> = open
+            .session
+            .messages
+            .iter()
+            .filter(|m| first.as_deref().is_some_and(|f| text(&m["id"]) < f))
+            .cloned()
+            .collect();
+        if all.is_empty() {
+            open.older = page["cursor"]["next"]
+                .as_str()
+                .filter(|_| full)
+                .map(str::to_owned);
+        }
+        all.extend(messages);
+        open.session.load(all);
+        open.session.reverted = info["revert"]["messageID"].as_str().map(str::to_owned);
+        open.session.running = running;
+        open.loaded = true;
+        open.guard = guard;
+        open.children = children.as_array().cloned().unwrap_or_default();
+        for child in &open.children {
+            self.asks.parent(text(&child["id"]), id);
+        }
+        if let Some(have) = self.sessions.iter_mut().find(|s| s["id"] == id) {
+            *have = info.clone();
+        } else {
+            self.sessions.push(info.clone());
+        }
+        match self.list.iter_mut().find(|s| s["id"] == id) {
+            Some(have) => *have = info,
+            None if info["parentID"].is_null() => self.list.insert(0, info),
+            None => self.list.push(info),
+        }
+        if again {
+            self.load(id);
+        } else if self.here.as_deref() == Some(id) {
+            self.viewed(id);
+        }
+        self.draw();
+    }
+
+    fn earlier(&mut self) {
+        let Some(id) = self.here.clone() else { return };
+        let Some(cursor) = self.open.get_mut(&id).and_then(|o| o.older.take()) else {
+            return;
+        };
+        let asked = id.clone();
+        self.ask(
+            move |api| {
+                api.get(&format!(
+                    "/api/session/{asked}/message?limit={PAGE}&cursor={}",
+                    api::escape(&cursor)
+                ))
+            },
+            move |app, mut page| {
+                let Some(open) = app.open.get_mut(&id) else {
+                    return;
+                };
+                let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
+                open.older = page["cursor"]["next"]
+                    .as_str()
+                    .filter(|_| messages.len() == PAGE)
+                    .map(str::to_owned);
+                messages.reverse();
+                messages.append(&mut open.session.messages);
+                open.session.messages = messages;
+                app.draw();
+            },
+        );
+    }
+
+    fn hear(&mut self, event: &Value) {
+        let kind = text(&event["type"]);
+        if kind == "server.connected" {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_trouble(SharedString::new());
+            }
+            return self.look_around();
+        }
+        let asked = self.asks.apply(event);
+        let about = session::about(event).map(str::to_owned);
+        if let Some(id) = &about {
+            match kind {
+                "session.execution.started" => {
+                    self.active.insert(id.clone());
+                    self.load_list();
+                }
+                "session.execution.succeeded"
+                | "session.execution.failed"
+                | "session.execution.interrupted" => {
+                    self.active.remove(id);
+                    self.load_list();
+                }
+                "session.created"
+                | "session.deleted"
+                | "session.renamed"
+                | "session.model.selected"
+                | "session.agent.selected"
+                | "session.moved" => self.load_list(),
+                _ => {}
+            }
+        }
+        if kind == "mcp.status.changed" || kind == "model.updated" {
+            self.load_catalogue();
+        }
+        if matches!(
+            kind,
+            "shell.created"
+                | "shell.exited"
+                | "shell.deleted"
+                | "experimental.job.updated"
+                | "session.tool.progress"
+        ) {
+            self.load_shells();
+        }
+        let change = about
+            .as_ref()
+            .and_then(|id| self.open.get_mut(id))
+            .map_or(Change::Nothing, |o| o.session.apply(event));
+        if change == Change::Reload
+            && let Some(id) = &about
+        {
+            self.load(id);
+        }
+        if asked {
+            self.draw();
+        } else if change != Change::Nothing
+            || about.is_some() && kind.starts_with("session.execution")
+        {
+            self.draw_soon();
+        }
+    }
+
+    /// A reply arrives in many small pieces, which are drawn together.
+    fn draw_soon(&mut self) {
+        if self.dirty {
+            return;
+        }
+        self.dirty = true;
+        self.redraw_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(40),
+            || with(App::draw),
+        );
+    }
+
+    fn say(&mut self, message: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        ui.set_toast(message.into());
+        let weak = self.ui.clone();
+        self.toast_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_secs(3),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_toast(SharedString::new());
+                }
+            },
+        );
+    }
+
+    fn picture(&mut self, key: &str) -> slint::Image {
+        if let Some(have) = self.pictures.get(key) {
+            return have.clone();
+        }
+        let decoded = self.image_data(key).and_then(|uri| {
+            let data = uri.split_once(',').map_or(uri.as_str(), |u| u.1);
+            let bytes = BASE64_STANDARD.decode(data).ok()?;
+            let image = image::load_from_memory(&bytes).ok()?;
+            let image = if image.width() > 1600 || image.height() > 1600 {
+                image.thumbnail(1600, 1600)
+            } else {
+                image
+            }
+            .to_rgba8();
+            let buffer =
+                slint::SharedPixelBuffer::clone_from_slice(&image, image.width(), image.height());
+            Some(slint::Image::from_rgba8(buffer))
+        });
+        let image = decoded.unwrap_or_default();
+        self.pictures.insert(key.to_owned(), image.clone());
+        image
+    }
+
+    /// The data of the image a row stands for: "message#n" or "message:part#n".
+    fn image_data(&self, key: &str) -> Option<String> {
+        let (at, n) = key.rsplit_once('#')?;
+        let n: usize = n.parse().ok()?;
+        let open = self.open.get(self.here.as_deref()?)?;
+        let (message, part) = at
+            .split_once(':')
+            .map_or((at, None), |(m, p)| (m, p.parse::<usize>().ok()));
+        let message = open.session.messages.iter().find(|m| m["id"] == message)?;
+        match part {
+            Some(part) => view::images(&message["content"][part])
+                .into_iter()
+                .nth(n)
+                .map(|i| i.0),
+            None => {
+                let file = &message["files"][n];
+                let data = file["data"].as_str()?;
+                Some(data.to_owned())
+            }
+        }
+    }
+
+    fn name_of(models: &[Value], model: &Value) -> String {
+        models
+            .iter()
+            .find(|m| m["id"] == model["id"] && m["providerID"] == model["providerID"])
+            .map_or_else(
+                || text(&model["id"]).to_owned(),
+                |m| text(&m["name"]).to_owned(),
+            )
+    }
+
+    fn draw_rows(&mut self, ui: &Main) {
+        let accent = ui.global::<Theme>().get_accent();
+        let accent = format!(
+            "#{:02x}{:02x}{:02x}",
+            accent.red(),
+            accent.green(),
+            accent.blue()
+        );
+        let open = self.here.as_ref().and_then(|id| self.open.get(id));
+        let mut rows = Vec::new();
+        if let Some(open) = open {
+            if open.older.is_some() {
+                rows.push(Row {
+                    kind: "earlier",
+                    ..Row::default()
+                });
+            }
+            let show = Show {
+                open: &self.unfolded,
+                accent: &accent,
+                detail: self.detail,
+            };
+            rows.extend(view::rows(&open.session, &show, &|m| {
+                Self::name_of(&self.models, m)
+            }));
+        }
+        // Only what changed is replaced, so that the view stays where it is.
+        for (n, row) in rows.iter().enumerate() {
+            if self.rows.get(n) == Some(row) {
+                continue;
+            }
+            let styled = if row.kind == "text" {
+                StyledText::from_markdown(&row.markup)
+                    .unwrap_or_else(|_| StyledText::from_plain_text(&row.text))
+            } else {
+                StyledText::default()
+            };
+            let picture = if row.kind == "image" {
+                self.picture(&row.key)
+            } else {
+                slint::Image::default()
+            };
+            let shown = UiRow {
+                kind: row.kind.into(),
+                key: row.key.as_str().into(),
+                text: row.text.as_str().into(),
+                styled,
+                title: row.title.as_str().into(),
+                note: row.note.as_str().into(),
+                icon: row.icon.into(),
+                tone: row.tone.into(),
+                open: row.open,
+                indent: row.indent.into(),
+                picture,
+            };
+            if n < self.model_rows.row_count() {
+                self.model_rows.set_row_data(n, shown);
+            } else {
+                self.model_rows.push(shown);
+            }
+        }
+        while self.model_rows.row_count() > rows.len() {
+            self.model_rows.remove(self.model_rows.row_count() - 1);
+        }
+        self.rows = rows;
+    }
+
+    fn state_of(&self, id: &str) -> i32 {
+        if self.asks.permission(id).is_some() || self.asks.form(id).is_some() {
+            return 2;
+        }
+        if self.active.contains(id) {
+            return 1;
+        }
+        let Some(info) = self.info(id) else { return 0 };
+        let time = &info["time"];
+        if time["idle"].as_u64() > time["viewed"].as_u64() && Some(id) != self.here.as_deref() {
+            return if info["outcome"] == "failed" { 4 } else { 3 };
+        }
+        0
+    }
+
+    fn title_of(&self, id: &str) -> String {
+        let title = self.info(id).map(|s| text(&s["title"])).unwrap_or_default();
+        if title.is_empty() {
+            "New session".into()
+        } else {
+            title.into()
+        }
+    }
+
+    fn draw_sidebar(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let active = self.active_items();
+        self.draw_sidebar_for(&ui, &active);
+    }
+
+    fn draw_sidebar_for(&mut self, ui: &Main, active: &[Active]) {
+        let open = self.here.as_ref().and_then(|id| self.open.get(id));
+        let model = self.model_here();
+        let limit = self
+            .found_model(&model)
+            .and_then(|m| m["limit"]["context"].as_u64())
+            .unwrap_or(0);
+        let context = open.map_or(0, |o| o.session.context());
+        let guard = open.and_then(|o| o.guard.as_ref());
+        let mode = guard.map(|g| text(&g["mode"])).unwrap_or_default();
+        let on = self
+            .mcp
+            .iter()
+            .filter(|m| m["status"]["status"] == "connected")
+            .count();
+        let fine = |m: &Value| matches!(text(&m["status"]["status"]), "connected" | "disabled");
+        let servers: Vec<Server> = self
+            .mcp
+            .iter()
+            .filter(|m| self.mcp_open || !fine(m))
+            .map(|m| {
+                let status = text(&m["status"]["status"]);
+                Server {
+                    name: text(&m["name"]).into(),
+                    state: match status {
+                        "connected" => "On".into(),
+                        "disabled" => "Off".into(),
+                        "needs_auth" => "Sign in".into(),
+                        other => capital(other).into(),
+                    },
+                    attention: !fine(m),
+                }
+            })
+            .collect();
+        let children: Vec<Item> = open
+            .map(|o| {
+                o.children
+                    .iter()
+                    .map(|c| {
+                        let id = text(&c["id"]);
+                        let note = if self.active.contains(id) {
+                            "Working".into()
+                        } else {
+                            capital(text(&c["outcome"]))
+                        };
+                        item(id, text(&c["title"]), note)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        ui.set_sidebar(Sidebar {
+            title: self
+                .here
+                .as_deref()
+                .map_or_else(|| "New session".into(), |id| self.title_of(id))
+                .into(),
+            folder: short(&self.folder_here()).into(),
+            used: (context * 100).checked_div(limit).unwrap_or(0) as i32,
+            context: match (limit, context) {
+                (0, 0) => SharedString::new(),
+                (0, n) => format!("{} tokens", thousands(n)).into(),
+                _ => format!("{} of {} tokens", thousands(context), thousands(limit)).into(),
+            },
+            guard: mode.into(),
+            guard_note: guard_say(mode).into(),
+            active: model_of(active.to_vec()),
+            subagents: model_of(children),
+            limits: model_of(self.limits.clone()),
+            mcp: model_of(servers),
+            mcp_on: if self.mcp.is_empty() {
+                SharedString::new()
+            } else {
+                format!("{on} of {}", self.mcp.len()).into()
+            },
+        });
+        ui.set_show_sidebar(self.sidebar);
+    }
+
+    fn draw_prompt(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let open = self.here.as_ref().and_then(|id| self.open.get(id));
+        let model = self.model_here();
+        let provider = text(&model["providerID"]);
+        let variant = text(&model["variant"]);
+        let guard = open
+            .and_then(|o| o.guard.as_ref())
+            .map(|g| capital(text(&g["mode"])))
+            .unwrap_or_default();
+        let queued: Vec<Item> = open
+            .map(|o| {
+                o.session
+                    .queued
+                    .iter()
+                    .map(|(id, said)| item(id.as_str(), said.as_str(), ""))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let attached: Vec<SharedString> =
+            self.attached.iter().map(|a| a.1.as_str().into()).collect();
+        ui.set_prompt(Prompt {
+            agent: capital(&self.agent_here()).into(),
+            model: Self::name_of(&self.models, &model).into(),
+            variant: if variant == "default" {
+                SharedString::new()
+            } else {
+                capital(variant).into()
+            },
+            provider: self
+                .providers
+                .get(provider)
+                .map_or(provider, String::as_str)
+                .into(),
+            guard: guard.into(),
+            busy: self
+                .here
+                .as_ref()
+                .is_some_and(|id| self.active.contains(id)),
+            hint: if ui.get_draft().starts_with('!') {
+                "shell".into()
+            } else {
+                SharedString::new()
+            },
+            attached: model_of(attached),
+            queued: model_of(queued),
+            active: self.active_items().len() as i32,
+        });
+    }
+
+    fn draw_asks(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let mut ask = Ask::default();
+        if let Some(id) = &self.here {
+            if let Some(p) = self.asks.permission(id) {
+                let list = |v: &Value| {
+                    v.as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(text)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let action = text(&p["action"]);
+                ask.kind = "permission".into();
+                ask.title = match action {
+                    "shell" => "Run this command?".into(),
+                    "edit" => "Make this edit?".into(),
+                    other => format!("Allow {other}?").into(),
+                };
+                let patch = p["metadata"]["diff"]
+                    .as_str()
+                    .or_else(|| p["metadata"]["patch"].as_str());
+                let command = self
+                    .open
+                    .get(text(&p["sessionID"]))
+                    .and_then(|o| {
+                        o.session
+                            .messages
+                            .iter()
+                            .find(|m| m["id"] == p["source"]["messageID"])
+                    })
+                    .and_then(|m| m["content"].as_array())
+                    .and_then(|parts| {
+                        parts
+                            .iter()
+                            .find(|v| v["name"] == "shell" && v["id"] == p["source"]["id"])
+                    })
+                    .and_then(|v| v["state"]["input"]["command"].as_str());
+                ask.detail = match patch {
+                    Some(patch) => format!("{}\n{patch}", list(&p["resources"])).into(),
+                    None if action == "shell" && command.is_some() => {
+                        command.unwrap_or_default().into()
+                    }
+                    None => list(&p["resources"]).into(),
+                };
+                ask.why = text(&p["message"]).into();
+                ask.rule = list(&p["save"]).replace('\n', ", ").into();
+            } else if let Some(form) = self.asks.form(id) {
+                let field = &form["fields"][self.chosen_field(form)];
+                ask.kind = "question".into();
+                let title = [&field["description"], &field["title"], &form["title"]]
+                    .into_iter()
+                    .map(text)
+                    .find(|t| !t.is_empty())
+                    .unwrap_or("The agent has a question");
+                ask.title = title.into();
+                ask.many = field["type"] == "multiselect";
+                ask.custom = field["options"].is_null() || field["custom"] == true;
+                let choices: Vec<Item> = options_of(field)
+                    .into_iter()
+                    .map(|(value, label, about)| {
+                        let mut one = item(value.as_str(), label, about);
+                        one.on = self.chosen.contains(&value);
+                        one
+                    })
+                    .collect();
+                ask.choices = model_of(choices);
+            }
+        }
+        ui.set_ask(ask);
+    }
+
+    /// Which field of a form is being asked. Answers so far are kept in order.
+    fn chosen_field(&self, form: &Value) -> usize {
+        self.answers_of(form).len().min(
+            form["fields"]
+                .as_array()
+                .map_or(0, |f| f.len().saturating_sub(1)),
+        )
+    }
+
+    fn answers_of(&self, form: &Value) -> Vec<Value> {
+        self.drafts
+            .get(text(&form["id"]))
+            .and_then(|a| serde_json::from_str(a).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn draw(&mut self) {
+        self.dirty = false;
+        let Some(ui) = self.ui.upgrade() else { return };
+        let tabs: Vec<Tab> = self
+            .tabs
+            .iter()
+            .map(|id| Tab {
+                id: id.as_str().into(),
+                title: self.title_of(id).into(),
+                state: self.state_of(id),
+                here: self.here.as_ref() == Some(id),
+            })
+            .collect();
+        let mut tabs = tabs;
+        if self.here.is_none() {
+            tabs.push(Tab {
+                id: "".into(),
+                title: "New session".into(),
+                state: 0,
+                here: true,
+            });
+        }
+        ui.set_tabs(model_of(tabs));
+        self.draw_rows(&ui);
+        let fresh = self.here.as_ref().is_none_or(|id| {
+            self.open
+                .get(id)
+                .is_some_and(|o| o.loaded && o.session.messages.is_empty())
+        });
+        ui.set_fresh(fresh);
+        if fresh {
+            let folder = short(&self.folder_here());
+            let mut model = Self::name_of(&self.models, &self.model_here());
+            if model.is_empty() {
+                model = "OpenCode default".into();
+            }
+            ui.set_fresh_note(format!("{folder}  ·  {model}").into());
+            let start = |id: &str, icon: &str, what: &str, note: String| {
+                let mut one = item(id, what, note);
+                one.group = icon.into();
+                one
+            };
+            ui.set_starts(model_of(vec![
+                start(
+                    "sessions",
+                    "undo",
+                    "Go back to a session",
+                    format!("{} sessions", self.list.len()),
+                ),
+                start("move", "folder", "Work somewhere else", folder),
+                start("models", "bolt", "Change the model", model),
+                start(
+                    "skills",
+                    "note",
+                    "Use a skill",
+                    format!("{} skills", self.skills.len()),
+                ),
+            ]));
+        }
+        self.draw_sidebar();
+        self.draw_prompt();
+        self.draw_asks();
+        self.record();
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn record(&self) {}
+
+    /// For the window test: what is shown, written where BREADCODE_STATE says.
+    #[cfg(debug_assertions)]
+    fn record(&self) {
+        let (Some(path), Some(ui)) = (std::env::var_os("BREADCODE_STATE"), self.ui.upgrade())
+        else {
+            return;
+        };
+        let rows: Vec<Value> = self
+            .rows
+            .iter()
+            .map(|r| json!({"kind": r.kind, "title": r.title, "text": r.text, "note": r.note, "open": r.open}))
+            .collect();
+        let ask = ui.get_ask();
+        let state = json!({
+            "here": self.here,
+            "model": self.model_here()["id"],
+            "provider": self.model_here()["providerID"],
+            "tabs": self.tabs,
+            "rows": rows,
+            "ask": {"kind": ask.kind.as_str(), "title": ask.title.as_str(), "detail": ask.detail.as_str()},
+            "busy": self.here.as_ref().is_some_and(|id| self.active.contains(id)),
+            "queued": ui.get_prompt().queued.row_count(),
+            "guard": ui.get_sidebar().guard.as_str(),
+            "dialog": self.dialog.kind,
+            "dialog_title": self.dialog.title,
+            "items": self.dialog.shown.iter().map(|&n| self.dialog.all[n].0.text.to_string()).collect::<Vec<_>>(),
+            "draft": ui.get_draft().as_str(),
+            "attachments": self.attached.len(),
+            "suggestions": self.suggestions.len(),
+            "active": self.active_items().iter().map(|a| json!({"kind": a.kind.as_str(), "id": a.id.as_str(), "title": a.title.as_str(), "note": a.note.as_str()})).collect::<Vec<_>>(),
+            "shell_output": self.shell_output,
+        });
+        let _ = std::fs::write(path, state.to_string());
+    }
+
+    fn viewed(&self, id: &str) {
+        let Some(time) = self.info(id).map(|s| &s["time"]) else {
+            return;
+        };
+        let Some(idle) = time["idle"].as_u64() else {
+            return;
+        };
+        if time["viewed"].as_u64() >= Some(idle) {
+            return;
+        }
+        let id = id.to_owned();
+        self.tell(move |api| api.post(&format!("/api/session/{id}/view"), &json!({"idle":idle})));
+    }
+
+    fn keep_draft(&mut self) {
+        if let Some(ui) = self.ui.upgrade() {
+            let key = self.here.clone().unwrap_or_default();
+            self.draft_files
+                .insert(key.clone(), std::mem::take(&mut self.attached));
+            self.drafts.insert(key, ui.get_draft().into());
+        }
+    }
+
+    fn show_draft(&mut self) {
+        self.hide_suggestions();
+        if let Some(ui) = self.ui.upgrade() {
+            let key = self.here.clone().unwrap_or_default();
+            self.attached = self.draft_files.remove(&key).unwrap_or_default();
+            ui.set_draft(
+                self.drafts
+                    .get(&key)
+                    .map(String::as_str)
+                    .unwrap_or_default()
+                    .into(),
+            );
+            self.draw_prompt();
+            ui.invoke_focus_prompt();
+            ui.invoke_to_end();
+        }
+    }
+
+    pub fn go(&mut self, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        self.keep_draft();
+        if !self.tabs.iter().any(|t| t == id) {
+            self.tabs.push(id.to_owned());
+        }
+        self.here = Some(id.to_owned());
+        self.restored = true;
+        keep_tabs(&self.tabs);
+        self.unfolded.clear();
+        self.pictures.clear();
+        self.rows.clear();
+        self.model_rows.set_vec(Vec::new());
+        self.chosen.clear();
+        self.escaped = None;
+        self.load(id);
+        self.load_shells();
+        self.draw();
+        self.show_draft();
+    }
+
+    fn new_session(&mut self) {
+        self.restored = true;
+        self.keep_draft();
+        self.folder = self.folder_here();
+        self.agent = self.agent_here();
+        self.model = self.model_here();
+        self.here = None;
+        self.shells.clear();
+        self.shell_open = None;
+        self.rows.clear();
+        self.model_rows.set_vec(Vec::new());
+        self.draw();
+        self.show_draft();
+    }
+
+    fn close(&mut self, id: &str) {
+        if id.is_empty() {
+            if let Some(last) = self.tabs.last().cloned() {
+                self.go(&last);
+            }
+            return;
+        }
+        let Some(at) = self.tabs.iter().position(|t| t == id) else {
+            return;
+        };
+        self.tabs.remove(at);
+        keep_tabs(&self.tabs);
+        self.open.remove(id);
+        if self.here.as_deref() == Some(id) {
+            match self
+                .tabs
+                .get(at.min(self.tabs.len().saturating_sub(1)))
+                .cloned()
+            {
+                Some(next) => self.go(&next),
+                None => self.new_session(),
+            }
+        } else {
+            self.draw();
+        }
+    }
+
+    fn near(&mut self, by: isize) {
+        let count = self.tabs.len() as isize;
+        if count == 0 {
+            return;
+        }
+        let at = self
+            .tabs
+            .iter()
+            .position(|t| Some(t) == self.here.as_ref())
+            .unwrap_or(0) as isize;
+        let next = self.tabs[((at + by).rem_euclid(count)) as usize].clone();
+        self.go(&next);
+    }
+
+    fn hide_suggestions(&mut self) {
+        self.suggestions.clear();
+        self.suggestion = 0;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_suggestions(ModelRc::default());
+            ui.set_suggestion(0);
+        }
+    }
+
+    fn suggest(&mut self) {
+        self.hide_suggestions();
+        let Some(ui) = self.ui.upgrade() else { return };
+        let draft = ui.get_draft();
+        let Some(prefix) = draft
+            .strip_prefix('/')
+            .filter(|p| !p.contains(char::is_whitespace))
+        else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        let choices = OWN
+            .iter()
+            .map(|c| (c.slash, c.name))
+            .chain(
+                self.commands
+                    .iter()
+                    .map(|c| (text(&c["name"]), text(&c["description"]))),
+            )
+            .chain(
+                self.skills
+                    .iter()
+                    .map(|c| (text(&c["id"]), text(&c["description"]))),
+            );
+        self.suggestions = choices
+            .filter(|(name, _)| !name.is_empty() && name.starts_with(prefix) && seen.insert(*name))
+            .map(|(name, about)| item(name, format!("/{name}"), about))
+            .collect();
+        self.suggestions.sort_by_key(|c| c.id.as_str() != prefix);
+        ui.set_suggestions(model_of(self.suggestions.clone()));
+        self.record();
+    }
+
+    fn complete(&mut self, name: &str, submit: bool) {
+        self.hide_suggestions();
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_draft(format!("/{name} ").into());
+            ui.invoke_focus_prompt();
+            ui.invoke_set_cursor(name.len() as i32 + 2);
+            if submit {
+                self.send();
+            }
+        }
+    }
+
+    fn send(&mut self) {
+        self.hide_suggestions();
+        let Some(ui) = self.ui.upgrade() else { return };
+        let said = ui.get_draft().trim().to_owned();
+        if said.is_empty() && self.attached.is_empty() {
+            return;
+        }
+        if !said.starts_with('/')
+            && let Some(form) = self
+                .here
+                .as_ref()
+                .and_then(|id| self.asks.form(id))
+                .cloned()
+        {
+            ui.set_draft(SharedString::new());
+            return self.answered(&form, Value::String(said));
+        }
+        self.history.push(said.clone());
+        self.history_at = None;
+        ui.set_draft(SharedString::new());
+        let then = if let Some(command) = said.strip_prefix('!') {
+            (Then::Shell, command.trim().to_owned())
+        } else if let Some(rest) = said.strip_prefix('/') {
+            let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
+            if name == "jev-mode" && !args.is_empty() {
+                return match args.trim() {
+                    mode @ ("autonomous" | "supervised" | "default") => self.set_guard(mode),
+                    _ => self.say("Use supervised, autonomous or default"),
+                };
+            }
+            if let Some(own) = OWN.iter().find(|c| c.slash == name && !c.slash.is_empty()) {
+                return self.run(own.what, "");
+            }
+            if !self.commands.iter().any(|c| c["name"] == name)
+                && !self.skills.iter().any(|s| s["id"] == name)
+            {
+                ui.set_draft(said.as_str().into());
+                return self.say(&format!("There is no command called /{name}"));
+            }
+            (Then::Command(name.to_owned()), args.to_owned())
+        } else {
+            (Then::Send, said)
+        };
+        let files: Vec<Value> = std::mem::take(&mut self.attached)
+            .into_iter()
+            .map(|(uri, name)| json!({"uri": uri, "name": name}))
+            .collect();
+        let skill = matches!(&then.0, Then::Command(n) if !self.commands.iter().any(|c| c["name"] == n.as_str()));
+        let here = self.here.clone();
+        let folder = self.folder_here();
+        let agent = self.agent_here();
+        let model = self.model_here();
+        self.ask(
+            move |api| {
+                let id = match here {
+                    Some(id) => id,
+                    None => {
+                        let mut body = json!({"location": {"directory": folder}, "agent": agent});
+                        if model.is_object() {
+                            body["model"] = model;
+                        }
+                        let made = api.post("/api/session", &body)?;
+                        text(&made["data"]["id"]).to_owned()
+                    }
+                };
+                let (kind, said) = then;
+                let at = format!("/api/session/{id}");
+                match kind {
+                    Then::Shell => api.post(&format!("{at}/shell"), &json!({"command": said}))?,
+                    Then::Command(name) if skill => api.post(
+                        &format!("/api/experimental/session/{id}/skill"),
+                        &json!({"id": name}),
+                    )?,
+                    Then::Command(name) => api.post(
+                        &format!("{at}/command"),
+                        &json!({"name": name, "text": said, "files": files, "delivery":"steer"}),
+                    )?,
+                    Then::Send => api.post(
+                        &format!("{at}/prompt"),
+                        &json!({"text": said, "files": files, "delivery":"steer"}),
+                    )?,
+                };
+                Ok(id)
+            },
+            |app, id| {
+                if app.here.is_none() {
+                    app.drafts.remove("");
+                    if let Some(ui) = app.ui.upgrade() {
+                        app.drafts.insert(id.clone(), ui.get_draft().into());
+                    }
+                    app.load_list();
+                    app.go(&id);
+                } else {
+                    app.load(&id);
+                }
+                if let Some(ui) = app.ui.upgrade() {
+                    ui.invoke_to_end();
+                }
+            },
+        );
+        self.draw_prompt();
+    }
+
+    fn reply(&mut self, decision: &str) {
+        let Some(request) = self
+            .here
+            .as_ref()
+            .and_then(|id| self.asks.permission(id))
+            .cloned()
+        else {
+            return;
+        };
+        let (session, id) = (
+            text(&request["sessionID"]).to_owned(),
+            text(&request["id"]).to_owned(),
+        );
+        // Gone at once, so that a second press cannot answer the next one.
+        self.asks.answered(&id);
+        let decision = decision.to_owned();
+        let api = self.api.clone();
+        std::thread::spawn(move || {
+            let answer = api.post(
+                &format!("/api/session/{session}/permission/{id}/reply"),
+                &json!({"decision": decision}),
+            );
+            if let Err(e) = answer {
+                back(move |app| {
+                    app.say(&format!("Not answered: {}", e.0));
+                    app.load_waiting();
+                });
+            }
+        });
+        self.draw();
+    }
+
+    fn choose(&mut self, value: &str) {
+        let Some(form) = self
+            .here
+            .as_ref()
+            .and_then(|id| self.asks.form(id))
+            .cloned()
+        else {
+            return;
+        };
+        let field = &form["fields"][self.chosen_field(&form)];
+        if field["type"] == "multiselect" {
+            match self.chosen.iter().position(|c| c == value) {
+                Some(at) => {
+                    self.chosen.remove(at);
+                }
+                None => self.chosen.push(value.to_owned()),
+            }
+            return self.draw_asks();
+        }
+        let answer = match text(&field["type"]) {
+            "boolean" => Value::Bool(value == "true"),
+            _ => Value::String(value.to_owned()),
+        };
+        self.answered(&form, answer);
+    }
+
+    fn answered(&mut self, form: &Value, answer: Value) {
+        let field = &form["fields"][self.chosen_field(form)];
+        let answer = match (text(&field["type"]), answer) {
+            ("number" | "integer", Value::String(s)) => match s.parse::<f64>() {
+                Ok(n) if field["type"] == "integer" => json!(n as i64),
+                Ok(n) => json!(n),
+                Err(_) => return self.say("A number is wanted"),
+            },
+            ("boolean", Value::String(s)) => {
+                Value::Bool(matches!(s.to_lowercase().as_str(), "y" | "yes" | "true"))
+            }
+            ("multiselect", Value::String(s)) => json!([s]),
+            (_, other) => other,
+        };
+        let mut answers = self.answers_of(form);
+        answers.push(answer);
+        self.chosen.clear();
+        let fields = form["fields"].as_array().cloned().unwrap_or_default();
+        let id = text(&form["id"]).to_owned();
+        if answers.len() < fields.len() {
+            self.drafts.insert(id, Value::from(answers).to_string());
+            return self.draw_asks();
+        }
+        self.drafts.remove(&id);
+        let all: serde_json::Map<String, Value> = fields
+            .iter()
+            .zip(answers)
+            .map(|(f, a)| (text(&f["key"]).to_owned(), a))
+            .collect();
+        let session = text(&form["sessionID"]).to_owned();
+        self.asks.answered(&id);
+        self.tell(move |api| {
+            api.post(
+                &format!("/api/session/{session}/form/{id}/reply"),
+                &json!({"answer": all}),
+            )
+        });
+        self.draw();
+    }
+
+    fn set_guard(&mut self, mode: &str) {
+        let Some(id) = self.here.clone() else {
+            return self.say("Send a prompt first: the mode is set per session");
+        };
+        let mode = mode.to_owned();
+        let asked = id.clone();
+        self.ask(
+            move |api| {
+                api.rpc(
+                    "jev-guard",
+                    "setMode",
+                    json!({"sessionID": asked, "mode": mode}),
+                )
+            },
+            move |app, status| {
+                if let Some(open) = app.open.get_mut(&id) {
+                    open.guard = Some(status);
+                }
+                app.draw();
+                if app.dialog.kind == "guard" {
+                    app.guard();
+                }
+            },
+        );
+    }
+
+    fn guard(&mut self) {
+        let Some(status) = self
+            .here
+            .as_ref()
+            .and_then(|id| self.open.get(id))
+            .and_then(|o| o.guard.clone())
+        else {
+            return self.say("No guard for this session");
+        };
+        self.ask(
+            |api| api.rpc("jev-guard", "stats", json!({})),
+            move |app, found| {
+                let Some(ui) = app.ui.upgrade() else { return };
+                let stats = &found["stats"];
+                let count = |k: &str| thousands(stats[k].as_u64().unwrap_or(0));
+                let sums: Vec<Item> = [
+                    ("Allowed", "allowed"),
+                    ("Denied", "autoDenied"),
+                    ("Asked you", "prompted"),
+                    ("Not judged", "unclassified"),
+                ]
+                .iter()
+                .map(|(name, key)| item("", *name, count(key)))
+                .collect();
+                let recent: Vec<(Item, Act)> = stats["recent"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .map(|e| {
+                        let verdict = match text(&e["verdict"]) {
+                            "allow" => "Allowed",
+                            "deny" => "Denied",
+                            "mode-deny" => "Denied, autonomous",
+                            "hard-deny" => "Blocked",
+                            "escalate" => "Asked you",
+                            "routine-edit" => "Allowed, routine edit",
+                            "policy-preserved" => "Allowed, not judged",
+                            other => other,
+                        };
+                        (
+                            item("", text(&e["action"]), verdict),
+                            Act::Run("", String::new()),
+                        )
+                    })
+                    .collect();
+                let mode = text(&status["mode"]);
+                ui.set_stats(model_of(sums));
+                ui.set_guard_say(format!("{}.", guard_say(mode)).into());
+                ui.set_guard_own(match text(&status["scope"]) {
+                    "session" => "Set for this session.".into(),
+                    "parent" => "Taken from the session that started this one.".into(),
+                    _ => format!(
+                        "This session follows the default, {}.",
+                        text(&status["default"])
+                    )
+                    .into(),
+                });
+                app.dialog = Dialog {
+                    kind: "guard",
+                    title: "Guard".into(),
+                    all: recent,
+                    ..Dialog::default()
+                };
+                app.filter("");
+            },
+        );
+    }
+
+    fn models_dialog(&mut self, query: &str) {
+        let current = self.model_here();
+        let all = self
+            .models
+            .iter()
+            .filter(|m| m["type"].as_str().is_none_or(|t| t == "chat") && m["enabled"] != false)
+            .map(|m| {
+                let provider = text(&m["providerID"]);
+                let mut one = item("", text(&m["name"]), "");
+                one.group = self
+                    .providers
+                    .get(provider)
+                    .map_or(provider, String::as_str)
+                    .into();
+                one.on = m["id"] == current["id"] && m["providerID"] == current["providerID"];
+                (
+                    one,
+                    Act::Model(provider.to_owned(), text(&m["id"]).to_owned()),
+                )
+            })
+            .collect();
+        self.list_dialog("Model", all);
+        if !query.is_empty() {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_query(query.into());
+            }
+            self.filter(query);
+        }
+    }
+
+    fn list_dialog(&mut self, title: &str, all: Vec<(Item, Act)>) {
+        let at = all.iter().position(|(i, _)| i.on).unwrap_or(0);
+        self.dialog = Dialog {
+            kind: "list",
+            title: title.into(),
+            all,
+            at,
+            ..Dialog::default()
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_query(SharedString::new());
+        }
+        self.filter("");
+        self.dialog.at = at;
+        self.show_dialog();
+    }
+
+    fn entry(&mut self, title: &str, value: &str, entry: Entry) {
+        self.list_dialog(title, Vec::new());
+        self.dialog.entry = Some(entry);
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_query(value.into());
+        }
+    }
+
+    fn filter(&mut self, query: &str) {
+        let words: Vec<String> = query
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        self.dialog.shown = self
+            .dialog
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, (i, _))| {
+                let all = format!("{} {} {}", i.text, i.note, i.group).to_lowercase();
+                words.iter().all(|w| all.contains(w))
+            })
+            .map(|(n, _)| n)
+            .collect();
+        self.dialog.at = 0;
+        self.show_dialog();
+    }
+
+    fn show_dialog(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let items: Vec<Item> = self
+            .dialog
+            .shown
+            .iter()
+            .map(|&n| self.dialog.all[n].0.clone())
+            .collect();
+        ui.set_items(model_of(items));
+        ui.set_at(self.dialog.at as i32);
+        ui.set_dialog_title(self.dialog.title.as_str().into());
+        ui.set_dialog(self.dialog.kind.into());
+        ui.set_shell_output(self.shell_output.as_str().into());
+        self.record();
+        match self.dialog.kind {
+            "list" => ui.invoke_focus_dialog(),
+            "" => ui.invoke_focus_prompt(),
+            _ => ui.invoke_focus_keys(),
+        }
+    }
+
+    fn shut(&mut self) {
+        self.dialog = Dialog::default();
+        self.shell_open = None;
+        self.shell_output.clear();
+        self.show_dialog();
+    }
+
+    fn picked(&mut self, n: usize) {
+        let Some(&n) = self.dialog.shown.get(n) else {
+            return;
+        };
+        if self.dialog.kind != "list" {
+            return;
+        }
+        let act = self.dialog.all[n].1.clone();
+        self.shut();
+        match act {
+            Act::Run(what, arg) => self.run(what, &arg),
+            Act::Model(provider, id) => {
+                let model = json!({"providerID": provider, "id": id});
+                self.choose_model(model);
+            }
+            Act::Variant(variant) => {
+                let mut model = self.model_here();
+                model["variant"] = variant.into();
+                self.choose_model(model);
+            }
+            Act::Agent(agent) => self.choose_agent(agent),
+            Act::Slash(name) => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_draft(format!("/{name} ").into());
+                    ui.invoke_set_cursor(name.len() as i32 + 2);
+                }
+            }
+            Act::Jump(key) => {
+                self.unfolded.insert(key);
+                self.draw();
+            }
+        }
+    }
+
+    fn choose_model(&mut self, model: Value) {
+        self.model = model.clone();
+        if let Some(id) = self.here.clone() {
+            if let Some(info) = self.list.iter_mut().find(|s| s["id"] == id.as_str()) {
+                info["model"] = model.clone();
+            }
+            self.tell(move |api| {
+                api.post(
+                    &format!("/api/session/{id}/model"),
+                    &json!({"model": model}),
+                )
+            });
+        }
+        self.draw();
+    }
+
+    fn choose_agent(&mut self, agent: String) {
+        self.agent = agent.clone();
+        if let Some(id) = self.here.clone() {
+            if let Some(info) = self.list.iter_mut().find(|s| s["id"] == id.as_str()) {
+                info["agent"] = agent.clone().into();
+            }
+            self.tell(move |api| {
+                api.post(
+                    &format!("/api/session/{id}/agent"),
+                    &json!({"agent": agent}),
+                )
+            });
+        }
+        self.draw();
+    }
+
+    fn primary(&self) -> Vec<&Value> {
+        self.agents
+            .iter()
+            .filter(|a| a["mode"] != "subagent")
+            .collect()
+    }
+
+    fn variants(&self) -> Vec<String> {
+        let mut all = vec!["default".to_owned()];
+        if let Some(model) = self.found_model(&self.model_here()) {
+            all.extend(
+                model["variants"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|v| text(&v["id"]).to_owned()),
+            );
+        }
+        all
+    }
+
+    fn last_reply(&self) -> Option<String> {
+        let open = self.open.get(self.here.as_deref()?)?;
+        open.session.messages.iter().rev().find_map(|m| {
+            let said: Vec<&str> = m["content"]
+                .as_array()?
+                .iter()
+                .filter(|p| p["type"] == "text")
+                .map(|p| text(&p["text"]))
+                .collect();
+            (m["type"] == "assistant" && !said.is_empty()).then(|| said.join("\n\n"))
+        })
+    }
+
+    fn copy(&mut self, what: &str, name: &str) {
+        match Command::new("wl-copy").stdin(Stdio::piped()).spawn() {
+            Ok(mut child) => {
+                use std::io::Write;
+                let written = child.stdin.take().map(|mut s| s.write_all(what.as_bytes()));
+                std::thread::spawn(move || child.wait());
+                if matches!(written, Some(Ok(()))) {
+                    return self.say(&format!("{name} copied"));
+                }
+                self.say("Could not copy");
+            }
+            Err(_) => self.say("Copying needs wl-copy"),
+        }
+    }
+
+    fn attach(&mut self, path: &str) {
+        let path = match path.trim().strip_prefix("~/") {
+            Some(rest) => format!("{}/{rest}", home()),
+            None => path.trim().to_owned(),
+        };
+        let path = std::path::Path::new(&self.folder_here()).join(path);
+        if !path.is_file() {
+            return self.say("There is no file there");
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.attached.push((
+            format!("file://{}", api::escape(&path.to_string_lossy())),
+            name,
+        ));
+        self.draw_prompt();
+    }
+
+    /// Paste an image from the clipboard as an attachment.
+    pub fn paste_image(&mut self) -> bool {
+        let Ok(out) = Command::new("timeout")
+            .args(["2", "wl-paste", "--no-newline", "--type", "image"])
+            .output()
+        else {
+            return false;
+        };
+        if !out.status.success() || out.stdout.is_empty() {
+            return false;
+        }
+        let (mime, ext) = match image::guess_format(&out.stdout) {
+            Ok(image::ImageFormat::Png) => ("image/png", "png"),
+            Ok(image::ImageFormat::Jpeg) => ("image/jpeg", "jpg"),
+            Ok(image::ImageFormat::WebP) => ("image/webp", "webp"),
+            Ok(image::ImageFormat::Gif) => ("image/gif", "gif"),
+            _ => return false,
+        };
+        if out.stdout.len() > 20_000_000 {
+            self.say("OpenCode accepts images up to 20 MB");
+            return true;
+        }
+        let uri = format!("data:{mime};base64,{}", BASE64_STANDARD.encode(&out.stdout));
+        self.attached
+            .push((uri, format!("clipboard-{}.{ext}", self.attached.len() + 1)));
+        self.draw_prompt();
+        self.record();
+        true
+    }
+
+    fn submit_entry(&mut self, entry: Entry, value: String) {
+        self.shut();
+        match entry {
+            Entry::Attach => self.attach(&value),
+            Entry::Rename => {
+                let Some(id) = self.here.clone() else { return };
+                if !value.trim().is_empty() {
+                    self.tell(move |api| {
+                        api.patch(
+                            &format!("/api/session/{id}"),
+                            &json!({"title": value.trim()}),
+                        )
+                    });
+                }
+            }
+            Entry::Folder => {
+                let folder = match value.trim().strip_prefix('~') {
+                    Some(rest) => format!("{}{rest}", home()),
+                    None => value.trim().to_owned(),
+                };
+                if !std::path::Path::new(&folder).is_dir() {
+                    return self.say("There is no folder there");
+                }
+                match self.here.clone() {
+                    Some(id)
+                        if !self
+                            .open
+                            .get(&id)
+                            .is_some_and(|o| o.session.messages.is_empty()) =>
+                    {
+                        self.tell(move |api| {
+                            api.post(
+                                &format!("/api/session/{id}/move"),
+                                &json!({"directory": folder}),
+                            )
+                        });
+                    }
+                    _ => {
+                        self.new_session();
+                        self.folder = folder;
+                        self.load_catalogue();
+                        self.draw();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Everything that can be asked for by name, pressed or typed.
+    pub fn run(&mut self, what: &str, arg: &str) {
+        match what {
+            "resize" => {
+                self.sidebar = arg == "wide";
+                self.draw_sidebar();
+            }
+            "shell" => self.open_shell(arg),
+            "subagent" => self.go(arg),
+            "show-active" => {
+                self.sidebar = true;
+                self.draw_sidebar();
+            }
+            "toggle" => {
+                if !self.unfolded.remove(arg) {
+                    self.unfolded.insert(arg.to_owned());
+                }
+                self.draw();
+            }
+            "link" if arg.starts_with("https://") || arg.starts_with("http://") => {
+                launch("xdg-open", &[arg])
+            }
+            "picture" => {
+                let picture = self.picture(arg);
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_picture(picture);
+                }
+                self.dialog = Dialog {
+                    kind: "image",
+                    ..Dialog::default()
+                };
+                self.show_dialog();
+            }
+            "earlier" => self.earlier(),
+            "background" => {
+                if let Some(id) = self.here.clone().filter(|id| self.active.contains(id)) {
+                    self.tell(move |api| {
+                        api.post(&format!("/api/session/{id}/background"), &json!({}))
+                    });
+                } else {
+                    self.say("No active task to background");
+                }
+            }
+            "detail" => {
+                self.detail = (self.detail + 1) % 3;
+                self.unfolded.clear();
+                self.draw();
+                self.say(
+                    ["Steps folded together", "Every step", "Every step, opened"]
+                        [self.detail as usize],
+                );
+            }
+            "delete" => self.delete(arg),
+            "subagents" => {
+                let all: Vec<(Item, Act)> = self
+                    .here
+                    .as_ref()
+                    .and_then(|id| self.open.get(id))
+                    .map(|o| {
+                        o.children
+                            .iter()
+                            .map(|c| {
+                                let id = text(&c["id"]);
+                                (
+                                    item(id, text(&c["title"]), text(&c["agent"])),
+                                    Act::Run("session", id.to_owned()),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if all.is_empty() {
+                    return self.say("This session has no subagents");
+                }
+                self.list_dialog("Subagents", all);
+            }
+            "mcps" => {
+                let all = self
+                    .mcp
+                    .iter()
+                    .map(|m| {
+                        let name = text(&m["name"]);
+                        let status = text(&m["status"]["status"]);
+                        (
+                            item(name, name, capital(&status.replace('_', " "))),
+                            Act::Run("mcp", name.to_owned()),
+                        )
+                    })
+                    .collect();
+                self.list_dialog("MCP servers", all);
+            }
+            "session" => self.go(arg),
+            "close" => self.close(arg),
+            "close-here" => {
+                let here = self.here.clone().unwrap_or_default();
+                self.close(&here);
+            }
+            "new" => self.new_session(),
+            "sidebar" => {
+                self.sidebar = !self.sidebar;
+                self.draw_sidebar();
+            }
+            "sessions" => {
+                let all = self
+                    .list
+                    .iter()
+                    .map(|s| {
+                        let id = text(&s["id"]);
+                        let folder = text(&s["location"]["directory"]);
+                        let folder = folder.rsplit('/').next().unwrap_or(folder);
+                        let mut one = item(
+                            id,
+                            self.title_of(id),
+                            format!(
+                                "{folder} · {}",
+                                ago(s["time"]["updated"].as_u64().unwrap_or(0))
+                            ),
+                        );
+                        one.group = match self.state_of(id) {
+                            1 => "Working".into(),
+                            2 => "Waiting for you".into(),
+                            _ => SharedString::new(),
+                        };
+                        one.on = self.here.as_deref() == Some(id);
+                        (one, Act::Run("session", id.to_owned()))
+                    })
+                    .collect();
+                self.list_dialog("Sessions", all);
+            }
+            "models" => self.models_dialog(""),
+            "variants" => {
+                let current = self.model_here();
+                let current = current["variant"].as_str().unwrap_or("default").to_owned();
+                let all = self
+                    .variants()
+                    .into_iter()
+                    .map(|v| {
+                        let mut one = item("", capital(&v), "");
+                        one.on = v == current;
+                        (one, Act::Variant(v))
+                    })
+                    .collect();
+                self.list_dialog("Variant", all);
+            }
+            "agents" => {
+                let current = self.agent_here();
+                let all = self
+                    .primary()
+                    .into_iter()
+                    .map(|a| {
+                        let id = text(&a["id"]);
+                        let mut one = item("", capital(id), text(&a["description"]));
+                        one.on = id == current;
+                        (one, Act::Agent(id.to_owned()))
+                    })
+                    .collect();
+                self.list_dialog("Agent", all);
+            }
+            "skills" => {
+                let all = self
+                    .skills
+                    .iter()
+                    .map(|s| {
+                        (
+                            item("", text(&s["id"]), text(&s["description"])),
+                            Act::Slash(text(&s["id"]).to_owned()),
+                        )
+                    })
+                    .collect();
+                self.list_dialog("Skills", all);
+            }
+            "palette" => {
+                let mut all: Vec<(Item, Act)> = OWN
+                    .iter()
+                    .map(|c| {
+                        let mut one = item(
+                            "",
+                            c.name,
+                            if c.slash.is_empty() {
+                                String::new()
+                            } else {
+                                format!("/{}", c.slash)
+                            },
+                        );
+                        one.group = if c.letter == ' ' {
+                            SharedString::new()
+                        } else {
+                            format!("Ctrl X {}", c.letter.to_ascii_uppercase()).into()
+                        };
+                        (one, Act::Run(c.what, String::new()))
+                    })
+                    .collect();
+                all.extend(self.commands.iter().map(|c| {
+                    let name = text(&c["name"]);
+                    (
+                        item("", format!("/{name}"), text(&c["description"])),
+                        Act::Slash(name.to_owned()),
+                    )
+                }));
+                self.list_dialog("Commands", all);
+            }
+            "timeline" => {
+                let all = self
+                    .rows
+                    .iter()
+                    .filter(|r| r.kind == "prompt")
+                    .map(|r| {
+                        (
+                            item("", r.text.lines().next().unwrap_or_default(), ""),
+                            Act::Jump(r.key.clone()),
+                        )
+                    })
+                    .collect();
+                self.list_dialog("Timeline", all);
+            }
+            "guard" => self.guard(),
+            "guard-set" => self.set_guard(arg),
+            "guard-forget" => self.ask(
+                |api| api.rpc("jev-guard", "clearCache", json!({})),
+                |app, _| app.say("Verdicts forgotten"),
+            ),
+            "guard-reset" => self.ask(
+                |api| api.rpc("jev-guard", "resetStats", json!({})),
+                |app, _| app.guard(),
+            ),
+            "mcp-fold" => {
+                self.mcp_open = !self.mcp_open;
+                self.draw_sidebar();
+            }
+            "mcp" => {
+                let status = self
+                    .mcp
+                    .iter()
+                    .find(|m| m["name"] == arg)
+                    .map(|m| text(&m["status"]["status"]).to_owned());
+                let verb = match status.as_deref() {
+                    Some("connected") => "disconnect",
+                    Some("needs_auth") => {
+                        return self.say("Sign in from OpenCode: run /mcps there");
+                    }
+                    _ => "connect",
+                };
+                let at = api::at(&self.folder_here());
+                let name = api::escape(arg);
+                self.ask(
+                    move |api| {
+                        api.post(
+                            &format!("/api/experimental/mcp/{name}/{verb}?{at}"),
+                            &json!({}),
+                        )
+                    },
+                    |app, _| app.load_catalogue(),
+                );
+            }
+            "reply" => self.reply(arg),
+            "choose" => self.choose(arg),
+            "answer" => {
+                if let Some(form) = self
+                    .here
+                    .as_ref()
+                    .and_then(|id| self.asks.form(id))
+                    .cloned()
+                {
+                    let answer = json!(self.chosen);
+                    self.answered(&form, answer);
+                }
+            }
+            "dismiss" => {
+                if let Some(form) = self
+                    .here
+                    .as_ref()
+                    .and_then(|id| self.asks.form(id))
+                    .cloned()
+                {
+                    let (session, id) = (
+                        text(&form["sessionID"]).to_owned(),
+                        text(&form["id"]).to_owned(),
+                    );
+                    self.asks.answered(&id);
+                    self.tell(move |api| api.delete(&format!("/api/session/{session}/form/{id}")));
+                    self.draw();
+                }
+            }
+            "dequeue" => {
+                if let Some(id) = self.here.clone() {
+                    let item = arg.to_owned();
+                    self.tell(move |api| api.delete(&format!("/api/session/{id}/inbox/{item}")));
+                }
+            }
+            "detach" => {
+                if let Ok(n) = arg.parse::<usize>()
+                    && n < self.attached.len()
+                {
+                    self.attached.remove(n);
+                    self.draw_prompt();
+                }
+            }
+            "typed" => {
+                self.history_at = None;
+                self.draw_prompt();
+                self.suggest();
+            }
+            "complete" => self.complete(arg, true),
+            "query" => {
+                if self.dialog.entry.is_none() {
+                    self.filter(arg);
+                }
+            }
+            "picked" => {
+                if let Ok(n) = arg.parse() {
+                    self.picked(n);
+                }
+            }
+            "shut" => self.shut(),
+            "send" => self.send(),
+            "attach" => self.entry("Attach a file: its path", "", Entry::Attach),
+            "move" => self.entry(
+                "Work in which folder?",
+                &short(&self.folder_here()),
+                Entry::Folder,
+            ),
+            "rename" => {
+                if let Some(id) = self.here.clone() {
+                    self.entry("Rename session", &self.title_of(&id), Entry::Rename);
+                }
+            }
+            "stop" | "compact" | "fork" | "undo" | "redo" | "remove" => self.session_command(what),
+            "copy-reply" => match self.last_reply() {
+                Some(reply) => self.copy(&reply, "Reply"),
+                None => self.say("There is no reply yet"),
+            },
+            "copy-id" => {
+                if let Some(id) = self.here.clone() {
+                    self.copy(&id, "Session ID");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn session_command(&mut self, what: &str) {
+        let Some(id) = self.here.clone() else { return };
+        let busy = self.active.contains(&id);
+        if busy && what != "stop" {
+            return self.say("Wait for this turn to end first");
+        }
+        let at = format!("/api/session/{id}");
+        match what {
+            "stop" => self.tell(move |api| api.post(&format!("{at}/interrupt"), &json!({}))),
+            "compact" => self.tell(move |api| api.post(&format!("{at}/compact"), &json!({}))),
+            "fork" => self.ask(
+                move |api| api.post(&format!("{at}/fork"), &json!({})),
+                |app, made| {
+                    let id = text(&made["data"]["id"]).to_owned();
+                    app.load_list();
+                    app.go(&id);
+                },
+            ),
+            "undo" => {
+                let Some(open) = self.open.get(&id) else {
+                    return;
+                };
+                let before = open.session.reverted.clone();
+                let last = open
+                    .session
+                    .messages
+                    .iter()
+                    .rev()
+                    .filter(|m| m["type"] == "user")
+                    .find(|m| before.as_deref().is_none_or(|b| text(&m["id"]) < b));
+                let Some(last) = last else {
+                    return self.say("There is nothing to undo");
+                };
+                let (message, said) =
+                    (text(&last["id"]).to_owned(), text(&last["text"]).to_owned());
+                let back_to = id.clone();
+                self.ask(
+                    move |api| {
+                        api.post(
+                            &format!("{at}/revert/stage"),
+                            &json!({"messageID": message, "files": true}),
+                        )
+                    },
+                    move |app, _| {
+                        if let Some(ui) = app.ui.upgrade() {
+                            ui.set_draft(said.as_str().into());
+                        }
+                        app.load(&back_to);
+                    },
+                );
+            }
+            "redo" => {
+                let again = id.clone();
+                self.ask(
+                    move |api| api.delete(&format!("{at}/revert")),
+                    move |app, _| app.load(&again),
+                );
+            }
+            "remove" => {
+                let all = vec![
+                    (item("", "Keep it", ""), Act::Run("", String::new())),
+                    (item("", "Delete it for good", ""), Act::Run("delete", id)),
+                ];
+                self.list_dialog("Delete this session?", all);
+            }
+            _ => {}
+        }
+    }
+
+    fn delete(&mut self, id: &str) {
+        let at = format!("/api/session/{id}");
+        let id = id.to_owned();
+        self.ask(
+            move |api| api.delete(&at),
+            move |app, _| {
+                app.close(&id);
+                app.load_list();
+            },
+        );
+    }
+
+    fn lead(&mut self, on: bool) {
+        self.leader = on;
+        if let Some(ui) = self.ui.upgrade() {
+            let hints: Vec<String> = OWN
+                .iter()
+                .filter(|c| c.letter != ' ')
+                .map(|c| format!("{}  {}", c.letter.to_ascii_uppercase(), c.name))
+                .collect();
+            ui.set_leader(if on {
+                hints.join("     ").into()
+            } else {
+                SharedString::new()
+            });
+        }
+    }
+
+    /// Returns true if the key has been used.
+    pub fn key(&mut self, key: &str, control: bool, alt: bool, shift: bool) -> bool {
+        let Some(ui) = self.ui.upgrade() else {
+            return false;
+        };
+        let is = |k: Key| key == SharedString::from(k).as_str();
+        // Shift and the like arrive as keys of their own.
+        if is(Key::Shift) || is(Key::Control) || is(Key::Alt) || is(Key::Meta) {
+            return false;
+        }
+        let letter = key.chars().next().unwrap_or(' ').to_ascii_lowercase();
+        if self.leader {
+            self.lead(false);
+            if let Some(n) = letter.to_digit(10).filter(|&n| n > 0) {
+                if let Some(id) = self.tabs.get(n as usize - 1).cloned() {
+                    self.go(&id);
+                }
+            } else if let Some(c) = OWN.iter().find(|c| c.letter == letter && letter != ' ') {
+                self.run(c.what, "");
+            }
+            return true;
+        }
+        if !self.dialog.kind.is_empty() {
+            if is(Key::Escape) {
+                self.shut();
+                return true;
+            }
+            if self.dialog.kind != "list" {
+                if self.dialog.kind == "guard" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
+                    self.set_guard(if is(Key::LeftArrow) {
+                        "supervised"
+                    } else {
+                        "autonomous"
+                    });
+                    return true;
+                }
+                return false;
+            }
+            if let Some(entry) = self.dialog.entry.clone() {
+                if is(Key::Return) {
+                    self.submit_entry(entry, ui.get_query().into());
+                    return true;
+                }
+                return false;
+            }
+            let last = self.dialog.shown.len().saturating_sub(1);
+            if is(Key::DownArrow) || control && letter == 'n' {
+                self.dialog.at = (self.dialog.at + 1).min(last);
+            } else if is(Key::UpArrow) || control && letter == 'p' {
+                self.dialog.at = self.dialog.at.saturating_sub(1);
+            } else if is(Key::Return) {
+                self.picked(self.dialog.at);
+                return true;
+            } else {
+                return false;
+            }
+            ui.set_at(self.dialog.at as i32);
+            ui.invoke_reveal();
+            return true;
+        }
+
+        let empty = ui.get_draft().is_empty();
+        if !self.suggestions.is_empty() && !control && !shift && !alt {
+            let n = self.suggestions.len();
+            if is(Key::Escape) {
+                self.hide_suggestions();
+                ui.set_draft(SharedString::new());
+                return true;
+            }
+            if is(Key::UpArrow) || is(Key::DownArrow) {
+                self.suggestion = (self.suggestion + if is(Key::UpArrow) { n - 1 } else { 1 }) % n;
+                ui.set_suggestion(self.suggestion as i32);
+                return true;
+            }
+            if is(Key::Return) || is(Key::Tab) {
+                let name = self.suggestions[self.suggestion].id.clone();
+                self.complete(&name, is(Key::Return));
+                return true;
+            }
+        }
+        let asking = self
+            .here
+            .as_ref()
+            .and_then(|id| self.asks.permission(id))
+            .is_some();
+        if control {
+            match letter {
+                'x' if empty => self.lead(true),
+                'p' => self.run("palette", ""),
+                'r' => self.run("rename", ""),
+                't' if shift => return false,
+                't' => {
+                    let all = self.variants();
+                    let mut model = self.model_here();
+                    let at = all
+                        .iter()
+                        .position(|v| model["variant"].as_str().unwrap_or("default") == v)
+                        .unwrap_or(0);
+                    model["variant"] = all[(at + 1) % all.len()].clone().into();
+                    self.choose_model(model);
+                }
+                'b' => self.run("background", ""),
+                'v' => return self.paste_image(),
+                '1'..='9' => {
+                    if let Some(id) = self.tabs.get(letter as usize - '1' as usize).cloned() {
+                        self.go(&id);
+                    }
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        if alt && (is(Key::UpArrow) || is(Key::DownArrow)) {
+            self.near(if is(Key::UpArrow) { -1 } else { 1 });
+            return true;
+        }
+        if is(Key::Backtab) || shift && is(Key::Tab) {
+            let all: Vec<String> = self
+                .primary()
+                .iter()
+                .map(|a| text(&a["id"]).to_owned())
+                .collect();
+            if !all.is_empty() {
+                let now = self.agent_here();
+                let at = all.iter().position(|a| *a == now).unwrap_or(0);
+                self.choose_agent(all[(at + 1) % all.len()].clone());
+            }
+            return true;
+        }
+        if asking && empty {
+            if is(Key::Return) {
+                if shift {
+                    return true;
+                }
+                self.reply("once");
+                return true;
+            }
+            if is(Key::Escape) {
+                self.reply("reject");
+                return true;
+            }
+        }
+        if empty
+            && let Some(form) = self.here.as_ref().and_then(|id| self.asks.form(id))
+            && let Some(n) = letter.to_digit(10).filter(|&n| n > 0)
+            && let Some(choice) =
+                options_of(&form["fields"][self.chosen_field(form)]).get(n as usize - 1)
+        {
+            let value = choice.0.clone();
+            self.choose(&value);
+            return true;
+        }
+        if is(Key::Escape) {
+            if self
+                .here
+                .as_ref()
+                .is_some_and(|id| self.active.contains(id))
+            {
+                if self
+                    .escaped
+                    .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+                {
+                    self.escaped = None;
+                    self.run("stop", "");
+                } else {
+                    self.escaped = Some(Instant::now());
+                    self.say("Press Escape again to stop");
+                }
+            }
+            return true;
+        }
+        if is(Key::Return) {
+            if shift || alt {
+                return false;
+            }
+            self.send();
+            return true;
+        }
+        if is(Key::PageUp) || is(Key::PageDown) {
+            ui.invoke_page(if is(Key::PageUp) { -0.9 } else { 0.9 });
+            return true;
+        }
+        if empty && (is(Key::Home) || is(Key::End)) {
+            if is(Key::Home) {
+                ui.invoke_to_start();
+            } else {
+                ui.invoke_to_end();
+            }
+            return true;
+        }
+        if (is(Key::UpArrow) && (empty || self.history_at.is_some()))
+            || (is(Key::DownArrow) && self.history_at.is_some())
+        {
+            let count = self.history.len();
+            if count == 0 {
+                return false;
+            }
+            self.history_at = if is(Key::UpArrow) {
+                Some(self.history_at.map_or(0, |n| (n + 1).min(count - 1)))
+            } else {
+                self.history_at.and_then(|n| n.checked_sub(1))
+            };
+            let said = self.history_at.map_or("", |n| &self.history[count - 1 - n]);
+            ui.set_draft(said.into());
+            return true;
+        }
+        false
+    }
+}
+
+fn options_of(field: &Value) -> Vec<(String, String, String)> {
+    if field["type"] == "boolean" {
+        return vec![
+            ("true".into(), "Yes".into(), String::new()),
+            ("false".into(), "No".into(), String::new()),
+        ];
+    }
+    field["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| {
+            (
+                text(&o["value"]).to_owned(),
+                text(&o["label"]).to_owned(),
+                text(&o["description"]).to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The first line of a command, short enough for a row.
+fn first_line(command: &str) -> String {
+    let line = command
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("Shell");
+    if line.chars().count() > 96 {
+        format!("{}...", line.chars().take(93).collect::<String>())
+    } else {
+        line.to_owned()
+    }
+}
+
+/// How long something has been running.
+fn spent(since: u64) -> String {
+    let secs = now_ms().saturating_sub(since) / 1000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h {:02}m", secs / 3600, secs % 3600 / 60)
+    }
+}
+
+fn tabs_file() -> std::path::PathBuf {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| std::path::PathBuf::from(home()).join(".local/state"));
+    base.join("breadcode/tabs")
+}
+
+/// Which sessions were open. Only their ids are kept.
+fn kept_tabs() -> Vec<String> {
+    std::fs::read_to_string(tabs_file())
+        .map(|all| all.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn keep_tabs(tabs: &[String]) {
+    let path = tabs_file();
+    let all = tabs.join("\n");
+    if std::fs::read_to_string(&path).is_ok_and(|had| had == all) {
+        return;
+    }
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let _ = std::fs::write(path, all);
+}
+
+fn guard_say(mode: &str) -> &'static str {
+    match mode {
+        "supervised" => "Jev asks you before calls that need approval",
+        "autonomous" => "Jev denies calls that would need your approval",
+        "" => "",
+        _ => "The guard's mode could not be read. It denies calls until it can be",
+    }
+}
+
+/// breadcode's own commands. Letters are pressed after Ctrl+X, as in OpenCode.
+struct Own {
+    name: &'static str,
+    what: &'static str,
+    letter: char,
+    slash: &'static str,
+}
+
+const fn own(name: &'static str, what: &'static str, letter: char, slash: &'static str) -> Own {
+    Own {
+        name,
+        what,
+        letter,
+        slash,
+    }
+}
+
+const OWN: &[Own] = &[
+    own("Background active tools (Ctrl+B)", "background", ' ', ""),
+    own("New session", "new", 'n', "new"),
+    own("Sessions", "sessions", 'l', "sessions"),
+    own("Timeline", "timeline", 'g', "timeline"),
+    own("Undo the last prompt", "undo", 'u', "undo"),
+    own("Redo", "redo", 'r', "redo"),
+    own("Fork session", "fork", ' ', "fork"),
+    own("Compact context", "compact", 'c', "compact"),
+    own("Rename session", "rename", ' ', "rename"),
+    own("Delete session", "remove", ' ', "delete"),
+    own("Work in another folder", "move", ' ', "move"),
+    own("Copy the last reply", "copy-reply", 'y', "copy"),
+    own("Copy session ID", "copy-id", ' ', ""),
+    own("Model", "models", 'm', "models"),
+    own("Agent", "agents", 'a', "agents"),
+    own("Variant", "variants", ' ', "variants"),
+    own("Skills", "skills", ' ', "skills"),
+    own("Guard mode and activity", "guard", 'j', "jev-mode"),
+    own(
+        "Forget the guard's verdicts",
+        "guard-forget",
+        ' ',
+        "jev-cache-clear",
+    ),
+    own(
+        "Reset the guard's statistics",
+        "guard-reset",
+        ' ',
+        "jev-reset",
+    ),
+    own("MCP servers", "mcps", ' ', "mcps"),
+    own("Subagents", "subagents", ' ', "subagents"),
+    own("Change how much of each step is shown", "detail", 'v', ""),
+    own("Load earlier messages", "earlier", ' ', ""),
+    own("Attach a file", "attach", ' ', ""),
+    own("Show or hide the sidebar", "sidebar", 'b', ""),
+    own("Close tab", "close-here", 'w', ""),
+];

@@ -3,7 +3,22 @@
 A native frontend for [OpenCode](https://opencode.ai), built for Knead and
 Bread OS.
 
-**Status: a plan. There is no app code yet.** The app will be Rust and Slint.
+**Status: native prototype.** Build and run with `cargo run --locked -p breadcode`.
+It uses the OpenCode V2 service and real sessions. Run from the directory you
+want to work in. Use Ctrl+P for commands, Ctrl+X then N for a new session,
+Ctrl+X then L for sessions, or Ctrl+X then B for the sidebar.
+
+Enter steers the current turn at the next model call. Shift+Enter inserts a
+newline. Ctrl+B sends eligible foreground tools into the background. Running shells
+and subagents appear under Active in the sidebar; click one to see a shell's
+live output or open a subagent's session. Paste an image with
+Ctrl+V on Wayland (`wl-paste` from wl-clipboard), or attach a file by path.
+Ctrl+X then J opens jev-guard controls when the plugin is installed.
+
+Run `cargo test --locked` for the core tests. After `cargo build --locked`, run
+`scripts/test-window.sh` for the native window test. It needs Linux user and
+network namespaces, Sway, xkbcli, wl-clipboard, curl, Python with Pillow and
+OpenCode. Set `GUARD` to the plugin directory to exercise guard controls too.
 
 [mockup.html](mockup.html) is a design reference for how it should look and
 work; none of its code goes into the app. Open it in a browser. It holds one

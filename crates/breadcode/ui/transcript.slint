@@ -1,0 +1,271 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Glyph, Mono, Note, Press, Words } from "parts.slint";
+
+export struct UiRow {
+    kind: string,
+    key: string,
+    text: string,
+    styled: styled-text,
+    title: string,
+    note: string,
+    icon: string,
+    tone: int,
+    open: bool,
+    indent: int,
+    picture: image,
+}
+
+export global Do {
+    callback run(string, string);
+    // True if the key has been used.
+    callback key(string, bool, bool, bool) -> bool;
+}
+
+component Line inherits Rectangle {
+    in property <UiRow> data;
+    height: inside.preferred-height;
+
+    inside := VerticalLayout {
+        if data.kind == "prompt": VerticalLayout {
+            padding-top: 16px;
+            padding-bottom: 6px;
+            Rectangle {
+                border-radius: Theme.card;
+                background: Theme.raise2;
+                border-width: 1px;
+                border-color: Theme.line-rest;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 6px;
+                    TextInput {
+                        text: data.text;
+                        read-only: true;
+                        wrap: word-wrap;
+                        color: Theme.fg;
+                        font-family: Theme.font;
+                        font-size: Theme.reading;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.on;
+                    }
+                    if data.note != "": Note { text: "Attached: " + data.note; wrap: word-wrap; }
+                }
+            }
+        }
+        if data.kind == "text": HorizontalLayout {
+            padding-left: 16px + data.indent * 8px + (data.indent > 0 ? (data.indent - 1) * 14px : 0px);
+            padding-right: 16px;
+            padding-top: 5px;
+            padding-bottom: 5px;
+            spacing: 8px;
+            if data.note != "": Words {
+                text: data.note;
+                color: Theme.mute;
+                font-size: Theme.reading;
+                vertical-alignment: top;
+                min-width: 16px;
+            }
+            StyledText {
+                text: data.styled;
+                default-color: Theme.fg;
+                default-font-family: Theme.font;
+                default-font-size: Theme.reading;
+                link-color: Theme.accent;
+                selectable: true;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on;
+                max-width: 780px;
+                link-clicked(url) => { Do.run("link", url); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if data.kind == "heading": VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 14px;
+            padding-bottom: 4px;
+            Words { text: data.text; font-size: Theme.heading; color: Theme.accent; wrap: word-wrap; }
+        }
+        if data.kind == "code": VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 6px;
+            Rectangle {
+                border-radius: Theme.card;
+                background: Theme.raise;
+                VerticalLayout {
+                    padding: 12px;
+                    TextInput {
+                        text: data.text;
+                        read-only: true;
+                        wrap: word-wrap;
+                        color: Theme.fg;
+                        font-family: Theme.mono;
+                        font-size: Theme.label;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.on;
+                    }
+                }
+            }
+        }
+        if data.kind == "group" || data.kind == "step" || data.kind == "ended": fold := Rectangle {
+            height: 32px;
+            border-radius: Theme.control;
+            background: hover.has-hover || data.open ? Theme.raise : transparent;
+            animate background { duration: 140ms; easing: ease-out; }
+            property <color> ink: data.tone == 2 ? Theme.red : data.tone == 1 ? Theme.accent : Theme.mute;
+            HorizontalLayout {
+                padding-left: data.kind == "step" ? 24px : 16px;
+                padding-right: 16px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Glyph {
+                        name: data.kind == "ended" ? "back" : data.icon;
+                        tint: data.tone == 0 && data.open ? Theme.accent : fold.ink;
+                    }
+                }
+                Words {
+                    text: data.title;
+                    color: data.kind == "step" ? Theme.fg : fold.ink;
+                    horizontal-stretch: 0;
+                }
+                Mono {
+                    text: data.text;
+                    color: Theme.mute;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    wrap: no-wrap;
+                    vertical-alignment: center;
+                }
+                if data.note != "": Note {
+                    text: data.note;
+                    color: data.tone == 2 ? Theme.red : Theme.mute;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Glyph { name: data.open ? "open" : "chev"; size: 12px; tint: Theme.mute; }
+                }
+            }
+            hover := Press {
+                label: data.title + " " + data.text;
+                clicked => { Do.run("toggle", data.key); }
+            }
+        }
+        if data.kind == "command" || data.kind == "output" || data.kind == "diff": VerticalLayout {
+            padding-left: data.kind == "command" ? 0px : 24px;
+            padding-top: 3px;
+            padding-bottom: 3px;
+            Rectangle {
+                border-radius: Theme.card;
+                background: whole.has-hover && data.kind == "command" ? Theme.raise.mix(Theme.raise2, 60%) : Theme.raise;
+                animate background { duration: 140ms; easing: ease-out; }
+                whole := Press {
+                    enabled: data.kind == "command";
+                    mouse-cursor: self.enabled ? pointer : default;
+                    label: data.title;
+                    clicked => { Do.run("toggle", data.key); }
+                }
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    if data.title != "": HorizontalLayout {
+                        spacing: 8px;
+                        if data.kind == "command" || (data.kind == "output" && data.note == ""): Mono {
+                            text: "$";
+                            color: data.tone == 2 ? Theme.red : Theme.accent;
+                            horizontal-stretch: 0;
+                            wrap: no-wrap;
+                        }
+                        Mono { text: data.title; horizontal-stretch: 1; }
+                    }
+                    if data.text != "": Mono { text: data.text; color: data.kind == "diff" ? Theme.fg : Theme.mute; }
+                    if data.note != "": Note { text: data.note; }
+                }
+            }
+        }
+        if data.kind == "image": HorizontalLayout {
+            padding-left: 24px;
+            padding-top: 4px;
+            padding-bottom: 6px;
+            Rectangle {
+                width: min(data.picture.width * 1px, min(640px, root.width - 48px));
+                height: data.picture.width > 0 ? self.width * data.picture.height / data.picture.width : 24px;
+                border-radius: Theme.control;
+                clip: true;
+                Image { width: 100%; height: 100%; source: data.picture; image-fit: contain; }
+                Press { label: "Enlarge the image"; clicked => { Do.run("picture", data.key); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if data.kind == "note": VerticalLayout {
+            padding: 10px;
+            Note { text: data.text; horizontal-alignment: center; wrap: word-wrap; }
+        }
+        if data.kind == "earlier": VerticalLayout {
+            padding: 8px;
+            Rectangle {
+                height: 30px;
+                border-radius: Theme.control;
+                background: earlier.has-hover ? Theme.raise : transparent;
+                animate background { duration: 130ms; }
+                Note { text: "Load earlier messages"; horizontal-alignment: center; }
+                earlier := Press { label: "Load earlier messages"; clicked => { Do.run("earlier", ""); } }
+            }
+        }
+        if data.kind == "foot": HorizontalLayout {
+            padding-left: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 8px;
+            Note { text: data.title; color: Theme.accent; horizontal-stretch: 0; }
+            Note { text: data.text; horizontal-stretch: 0; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+export component Transcript inherits Rectangle {
+    in property <[UiRow]> rows;
+    // Follow what arrives, until the reader scrolls up.
+    in-out property <bool> stick: true;
+    property <length> end: min(0px, list.visible-height - list.content-height);
+
+    public function to-end() {
+        root.stick = true;
+        list.content-y = root.end;
+    }
+    public function to-start() {
+        root.stick = false;
+        list.content-y = 0;
+    }
+    public function page(by: float) {
+        list.content-y = clamp(list.content-y - by * list.visible-height, root.end, 0px);
+        root.stick = list.content-y <= root.end + 40px;
+    }
+
+    list := ListView {
+        x: (parent.width - self.width) / 2;
+        width: min(parent.width - 16px, 960px);
+        changed content-height => { if root.stick { self.content-y = root.end; } }
+        changed visible-height => { if root.stick { self.content-y = root.end; } }
+        scrolled => { root.stick = self.content-y <= root.end + 40px; }
+        for row in root.rows: Line {
+            width: list.visible-width;
+            data: row;
+        }
+    }
+
+    if !root.stick: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 42px;
+        width: 140px;
+        height: 30px;
+        border-radius: Theme.control;
+        background: jump.has-hover ? Theme.accent : Theme.raise2;
+        animate background { duration: 150ms; }
+        Words { text: "Jump to latest"; horizontal-alignment: center; color: jump.has-hover ? Theme.on : Theme.fg; }
+        jump := Press { label: "Jump to latest"; clicked => { root.to-end(); } }
+    }
+}

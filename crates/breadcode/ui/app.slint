@@ -1,0 +1,841 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Glyph, Meter, Mono, Note, Press, Words } from "parts.slint";
+import { Do, Transcript, UiRow } from "transcript.slint";
+
+export { Theme, Do, UiRow }
+
+export struct Tab {
+    id: string,
+    title: string,
+    // 0 idle, 1 working, 2 waiting for you, 3 not read, 4 failed.
+    state: int,
+    here: bool,
+}
+
+export struct Item {
+    id: string,
+    text: string,
+    note: string,
+    group: string,
+    on: bool,
+}
+
+export struct Limit {
+    account: string,
+    status: string,
+    name: string,
+    reset: string,
+    left: int,
+    first: bool,
+}
+
+export struct Server {
+    name: string,
+    state: string,
+    attention: bool,
+}
+
+export struct Ask {
+    // "permission", "question" or nothing.
+    kind: string,
+    title: string,
+    detail: string,
+    why: string,
+    rule: string,
+    choices: [Item],
+    many: bool,
+    custom: bool,
+}
+
+export struct Active {
+    id: string,
+    kind: string,
+    title: string,
+    note: string,
+    icon: string,
+}
+
+export struct Sidebar {
+    title: string,
+    folder: string,
+    used: int,
+    context: string,
+    guard: string,
+    guard-note: string,
+    active: [Active],
+    subagents: [Item],
+    limits: [Limit],
+    mcp: [Server],
+    mcp-on: string,
+}
+
+export struct Prompt {
+    agent: string,
+    model: string,
+    variant: string,
+    provider: string,
+    guard: string,
+    busy: bool,
+    hint: string,
+    attached: [string],
+    queued: [Item],
+    active: int,
+}
+
+component Dot inherits Rectangle {
+    in property <int> state;
+    in property <bool> pulse;
+    width: state > 0 ? 7px : 0px;
+    height: 7px;
+    border-radius: 3.5px;
+    background: state == 1 ? Theme.accent : state == 2 ? Theme.amber : state == 3 ? Theme.green : state == 4 ? Theme.red : transparent;
+    opacity: state == 1 ? (pulse ? 1 : 0.35) : state == 2 ? (pulse ? 1 : 0.55) : 1;
+    animate width, height { duration: 180ms; easing: ease-out; }
+    animate background, opacity { duration: 500ms; easing: ease-in-out; }
+}
+
+component Card inherits Rectangle {
+    border-radius: Theme.card;
+    background: Theme.raise;
+}
+
+component Row inherits Rectangle {
+    in property <string> label;
+    in property <bool> here;
+    callback clicked;
+    height: 34px;
+    border-radius: Theme.control;
+    background: here || press.has-hover ? Theme.raise2 : transparent;
+    animate background { duration: 130ms; easing: ease-out; }
+    press := Press { label: root.label; clicked => { root.clicked(); } }
+    @children
+}
+
+component Modes inherits Rectangle {
+    in property <string> mode;
+    height: 38px;
+    border-radius: 12px;
+    background: Theme.bg;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        for each in [{ id: "supervised", text: "Supervised" }, { id: "autonomous", text: "Autonomous" }]: Rectangle {
+            border-radius: 9px;
+            background: root.mode == each.id ? Theme.accent : pick.has-hover ? Theme.raise : transparent;
+            animate background { duration: 180ms; easing: ease-out; }
+            Words { text: each.text; horizontal-alignment: center; color: root.mode == each.id ? Theme.on : Theme.mute; }
+            animate opacity { duration: 180ms; }
+            pick := Press { label: each.text; clicked => { Do.run("guard-set", each.id); } }
+        }
+    }
+}
+
+component Aside inherits Rectangle {
+    in property <Sidebar> data;
+    in property <bool> pulse;
+    in property <bool> narrow;
+    width: 324px;
+    ScrollView {
+        VerticalLayout {
+            padding: 12px;
+            spacing: 12px;
+            alignment: start;
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 0px;
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Words { text: data.title; font-size: Theme.heading; wrap: word-wrap; }
+                    Note { text: data.folder; overflow: elide; }
+                }
+                if root.narrow: Button { icon: "x"; small: true; label: "Close sidebar"; clicked => { Do.run("sidebar", ""); } }
+            }
+            if data.active.length > 0: Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Glyph { name: "bolt"; tint: Theme.accent; } }
+                        Words { text: "Active"; horizontal-stretch: 1; }
+                        Note { text: data.active.length + " running"; }
+                    }
+                    for item in data.active: Rectangle {
+                        height: 44px;
+                        border-radius: Theme.control;
+                        background: active-press.has-hover ? Theme.raise2 : Theme.bg;
+                        animate background { duration: 140ms; easing: ease-out; }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                opacity: root.pulse ? 1 : 0.5;
+                                animate opacity { duration: 500ms; easing: ease-in-out; }
+                                Glyph { name: item.icon; tint: Theme.accent; size: 16px; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 1px;
+                                Words { text: item.title; overflow: elide; font-size: Theme.body; }
+                                Note { text: item.note; overflow: elide; }
+                            }
+                            VerticalLayout { alignment: center; Glyph { name: "chev"; size: 12px; tint: Theme.mute; } }
+                        }
+                        active-press := Press { label: item.title; clicked => { Do.run(item.kind, item.id); } }
+                    }
+                }
+            }
+            if data.context != "": Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 7px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Glyph { name: "panel"; tint: Theme.accent; } }
+                        Words { text: "Context"; horizontal-stretch: 1; }
+                        Note { text: data.used + "% used"; }
+                    }
+                    Meter { part: data.used / 100; fill: data.used > 85 ? Theme.amber : Theme.accent; }
+                    Note { text: data.context; }
+                }
+            }
+            if data.guard != "": Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Glyph { name: "shield"; tint: Theme.accent; } }
+                        Words { text: "Guard"; }
+                        Rectangle {
+                            width: activity.preferred-width;
+                            activity := Note { text: "Activity"; }
+                            Press { label: "Guard activity"; clicked => { Do.run("guard", ""); } }
+                        }
+                    }
+                    Modes { mode: data.guard; }
+                    Note { text: data.guard-note; wrap: word-wrap; }
+                }
+            }
+            if data.subagents.length > 0: Card {
+                VerticalLayout {
+                    padding: 8px;
+                    Words { text: "Subagents"; height: 28px; }
+                    for child in data.subagents: Row {
+                        label: child.text;
+                        clicked => { Do.run("session", child.id); }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 8px;
+                            Words { text: child.text; overflow: elide; horizontal-stretch: 1; }
+                            Note { text: child.note; }
+                        }
+                    }
+                }
+            }
+            if data.limits.length > 0: Card {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Glyph { name: "bolt"; tint: Theme.accent; } }
+                        Words { text: "Usage limits"; }
+                        Note { text: "left"; horizontal-alignment: right; }
+                    }
+                    for limit in data.limits: VerticalLayout {
+                        spacing: 4px;
+                        if limit.first: Words { text: limit.account; color: Theme.accent; height: 32px; vertical-alignment: bottom; }
+                        if limit.first && limit.status != "": Note { text: limit.status; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Words { text: limit.name; color: Theme.mute; horizontal-stretch: 0; }
+                            Note { text: limit.reset; overflow: elide; horizontal-stretch: 1; }
+                            Words {
+                                text: limit.left + "%";
+                                color: limit.left <= 0 ? Theme.red : limit.left <= 20 ? Theme.amber : Theme.fg;
+                            }
+                        }
+                        Meter {
+                            part: limit.left / 100;
+                            fill: limit.left <= 0 ? Theme.red : limit.left <= 20 ? Theme.amber : Theme.accent;
+                        }
+                    }
+                }
+            }
+            if data.mcp-on != "": Card {
+                VerticalLayout {
+                    padding: 8px;
+                    Row {
+                        label: "MCP servers";
+                        clicked => { Do.run("mcp-fold", ""); }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 8px;
+                            VerticalLayout { alignment: center; Glyph { name: "globe"; tint: Theme.accent; } }
+                            Words { text: "MCP servers"; horizontal-stretch: 1; }
+                            Words { text: data.mcp-on; color: Theme.mute; }
+                        }
+                    }
+                    for server in data.mcp: Row {
+                        label: server.name;
+                        clicked => { Do.run("mcp", server.name); }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 8px;
+                            Words { text: server.name; overflow: elide; horizontal-stretch: 1; }
+                            Words { text: server.state; color: server.attention ? Theme.amber : Theme.mute; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Composer inherits VerticalLayout {
+    in property <Prompt> data;
+    in property <Ask> ask;
+    in property <bool> pulse;
+    in-out property <string> text <=> input.text;
+    out property <int> cursor: input.cursor-position-byte-offset;
+    public function take-keys() { input.focus(); }
+    public function set-cursor(at: int) { input.set-selection-offsets(at, at); }
+    spacing: 6px;
+
+    if data.busy && ask.kind == "": Rectangle {
+        height: 24px;
+        HorizontalLayout {
+            padding-left: 4px;
+            spacing: 8px;
+            Dot { state: 1; pulse: root.pulse; }
+            Note { text: "Working. Replies stream in as they arrive; Enter steers."; }
+        }
+    }
+    for one in data.queued: Card {
+        HorizontalLayout {
+            padding: 4px;
+            padding-left: 14px;
+            spacing: 8px;
+            Note { text: "Steering"; }
+            Words { text: one.text; overflow: elide; horizontal-stretch: 1; }
+            Button { icon: "x"; small: true; label: "Remove from the queue"; clicked => { Do.run("dequeue", one.id); } }
+        }
+    }
+    if ask.kind != "": Rectangle {
+        border-radius: Theme.card;
+        background: Theme.raise;
+        border-width: 1px;
+        border-color: Theme.line-rest;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout { alignment: center; Glyph { name: ask.kind == "permission" ? "shield" : "note"; tint: Theme.amber; } }
+                Words { text: ask.title; wrap: word-wrap; horizontal-stretch: 1; }
+            }
+            if ask.detail != "": Rectangle {
+                height: min(220px, shown.preferred-height);
+                border-radius: Theme.control;
+                background: Theme.bg;
+                ScrollView {
+                    VerticalLayout {
+                        shown := VerticalLayout {
+                            padding: 12px;
+                            Mono { text: ask.detail; }
+                        }
+                    }
+                }
+            }
+            if ask.why != "": Note { text: ask.why; wrap: word-wrap; }
+            if ask.kind == "permission": HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button { text: "Allow once"; key: "Enter"; primary: true; clicked => { Do.run("reply", "once"); } }
+                if ask.rule != "": Button { text: "Always allow"; fill: true; clicked => { Do.run("reply", "always"); } }
+                Button { text: "Reject"; key: "Esc"; fill: true; clicked => { Do.run("reply", "reject"); } }
+                if ask.rule != "": Note { text: "Always allows " + ask.rule; overflow: elide; }
+            }
+            for choice[n] in ask.choices: Row {
+                label: choice.text;
+                here: choice.on;
+                clicked => { Do.run("choose", choice.id); }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    spacing: 10px;
+                    Note { text: n + 1; }
+                    Words { text: choice.text; horizontal-stretch: 0; }
+                    Note { text: choice.note; overflow: elide; horizontal-stretch: 1; }
+                }
+            }
+            if ask.kind == "question": HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if ask.many: Button { text: "Answer"; primary: true; clicked => { Do.run("answer", ""); } }
+                Button { text: "Dismiss"; fill: true; clicked => { Do.run("dismiss", ""); } }
+                if ask.custom: Note { text: "Or write your own answer below and press Enter"; }
+            }
+        }
+    }
+    Rectangle {
+        border-radius: Theme.card;
+        background: input.has-focus ? Theme.raise2 : Theme.raise;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : Theme.line-rest;
+        animate background, border-color { duration: 180ms; easing: ease-out; }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 4px;
+            if data.attached.length > 0: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for name[n] in data.attached: Button { text: name; icon: "x"; small: true; fill: true; clicked => { Do.run("detach", n); } }
+            }
+            Rectangle {
+                height: max(30px, min(220px, input.preferred-height + 8px));
+                clip: true;
+                input := TextInput {
+                    x: 8px;
+                    y: self.height <= parent.height - 8px ? 4px : min(4px, max(parent.height - self.height - 4px, 4px - self.cursor-position));
+                    property <length> cursor-position;
+                    cursor-position-changed(at) => { self.cursor-position = at.y; }
+                    width: parent.width - 16px;
+                    height: max(parent.height - 8px, self.preferred-height);
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: Theme.fg;
+                    font-family: data.hint == "shell" ? Theme.mono : Theme.font;
+                    font-size: Theme.reading;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.on;
+                    accessible-role: text-input;
+                    accessible-label: "Prompt";
+                    edited => { Do.run("typed", ""); }
+                }
+                if input.text == "": Words {
+                    x: 8px;
+                    y: 4px;
+                    width: parent.width - 16px;
+                    height: 22px;
+                    overflow: elide;
+                    color: Theme.mute;
+                    font-size: Theme.reading;
+                    text: ask.kind == "question" ? "Write an answer" : data.busy ? "Steer this turn. Ctrl+B backgrounds active tools" : "Ask anything, / for commands, ! for shell";
+                }
+            }
+            HorizontalLayout {
+                spacing: 2px;
+                Button { text: data.agent; on: true; small: true; ink: Theme.accent; label: "Agent"; clicked => { Do.run("agents", ""); } }
+                Button { text: data.model; small: true; label: "Model"; clicked => { Do.run("models", ""); } }
+                if data.variant != "": Button { text: data.variant; small: true; label: "Variant"; clicked => { Do.run("variants", ""); } }
+                Note { text: data.provider; overflow: elide; horizontal-stretch: 1; }
+                if data.active > 0: Button { icon: "bolt"; text: data.active + " active"; small: true; on: true; ink: Theme.accent; label: "Active shells and subagents"; clicked => { Do.run("show-active", ""); } }
+                if data.guard != "": Button { icon: "shield"; text: data.guard; small: true; ink: Theme.mute; label: "Guard mode"; clicked => { Do.run("guard", ""); } }
+                if data.busy: Button { text: "Stop"; key: ask.kind == "permission" ? "" : "Esc"; small: true; clicked => { Do.run("stop", ""); } }
+                Button { text: "Ctrl P"; small: true; on: true; ink: Theme.mute; label: "Commands"; clicked => { Do.run("palette", ""); } }
+                Button { icon: "clip"; small: true; label: "Attach a file"; clicked => { Do.run("attach", ""); } }
+                Button { icon: "up"; primary: true; label: data.busy ? "Steer" : "Send"; clicked => { Do.run("send", ""); } }
+            }
+        }
+    }
+}
+
+component StartAction inherits Card {
+    in property <Item> action;
+    height: 76px;
+    background: go.has-hover ? Theme.raise2 : Theme.raise;
+    animate background { duration: 160ms; easing: ease-out; }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 14px;
+        VerticalLayout { alignment: center; Glyph { name: action.group; size: 22px; tint: Theme.accent; } }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Words { text: action.text; font-size: Theme.reading; overflow: elide; }
+            Note { text: action.note; font-size: Theme.body; overflow: elide; }
+        }
+        VerticalLayout { alignment: center; Glyph { name: "chev"; tint: Theme.mute; } }
+    }
+    go := Press { label: action.text; clicked => { Do.run(action.id, ""); } }
+}
+
+export component Main inherits Window {
+    in property <[Tab]> tabs;
+    in property <[UiRow]> rows;
+    in property <Sidebar> sidebar;
+    in property <Prompt> prompt;
+    in property <Ask> ask;
+    in property <bool> show-sidebar: true;
+    // A new session has nothing to show yet.
+    in property <bool> fresh;
+    in property <string> fresh-note;
+    in property <[Item]> starts;
+    in property <string> trouble;
+    in property <string> toast;
+    in property <string> leader;
+
+    // "list", "guard", "image" or nothing.
+    in property <string> dialog;
+    in property <string> dialog-title;
+    in property <[Item]> items;
+    in property <[Item]> suggestions;
+    in property <int> suggestion;
+    in-out property <int> at;
+    in property <[Item]> stats;
+    in property <string> guard-say;
+    in property <string> guard-own;
+    in property <image> picture;
+    in property <string> shell-output;
+    property <bool> pulse: false;
+    in-out property <string> query <=> search.text;
+    in-out property <string> draft <=> composer.text;
+    out property <int> cursor: composer.cursor;
+
+    public function focus-prompt() { composer.take-keys(); }
+    public function focus-dialog() { search.focus(); }
+    public function focus-keys() { keys.focus(); }
+    public function set-cursor(at: int) { composer.set-cursor(at); }
+    public function to-end() { transcript.to-end(); }
+    public function to-start() { transcript.to-start(); }
+    public function page(by: float) { transcript.page(by); }
+    public function reveal() {
+        chosen.content-y = clamp(chosen.content-y, -root.at * 40px, chosen.visible-height - (root.at + 1) * 40px);
+    }
+
+    title: sidebar.title == "" ? "breadcode" : sidebar.title + " - breadcode";
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 420px;
+    min-height: 360px;
+    property <bool> narrow: self.width < 1100px;
+    changed narrow => { Do.run("resize", self.narrow ? "narrow" : "wide"); }
+
+    pulse-timer := Timer {
+        interval: 650ms;
+        running: true;
+        triggered => { root.pulse = !root.pulse; }
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            return Do.key(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift) ? accept : reject;
+        }
+
+        HorizontalLayout {
+            x: 0px;
+            width: parent.width;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    height: 50px;
+                    padding: 8px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        horizontal-stretch: 1;
+                        for tab in root.tabs: Rectangle {
+                            min-width: 60px;
+                            preferred-width: 220px;
+                            max-width: 220px;
+                            horizontal-stretch: 1;
+                            border-radius: Theme.control;
+                            background: tab.here || over.has-hover || close.has-hover ? Theme.raise2 : transparent;
+                            animate background { duration: 150ms; easing: ease-out; }
+                            if tab.here: Rectangle {
+                                y: parent.height - 3px;
+                                x: 16px;
+                                width: parent.width - 32px;
+                                height: 2px;
+                                border-radius: 1px;
+                                background: Theme.accent;
+                                animate opacity { duration: 180ms; }
+                            }
+                            over := TouchArea {
+                                mouse-cursor: pointer;
+                                accessible-role: AccessibleRole.tab;
+                                accessible-label: tab.title;
+                                accessible-item-selected: tab.here;
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down {
+                                        Do.run(event.button == PointerEventButton.middle ? "close" : "session", tab.id);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                spacing: 8px;
+                                VerticalLayout { alignment: center; Dot { state: tab.state; pulse: root.pulse; } }
+                                Words { text: tab.title; overflow: elide; horizontal-stretch: 1; color: tab.here ? Theme.fg : Theme.mute; }
+                            }
+                            close := Press {
+                                x: parent.width - 30px;
+                                width: 30px;
+                                label: "Close " + tab.title;
+                                clicked => { Do.run("close", tab.id); }
+                                if over.has-hover || self.has-hover: Rectangle {
+                                    background: Theme.raise2;
+                                    border-radius: Theme.control;
+                                    Glyph { name: "x"; size: 12px; tint: Theme.mute; }
+                                }
+                            }
+                        }
+                        Button { icon: "plus"; label: "New session"; clicked => { Do.run("new", ""); } }
+                    }
+                    Button { icon: "search"; label: "Sessions"; clicked => { Do.run("sessions", ""); } }
+                    Button { icon: "panel"; label: "Session details"; on: root.show-sidebar; clicked => { Do.run("sidebar", ""); } }
+                }
+                if root.trouble != "": Words { text: root.trouble; color: Theme.amber; wrap: word-wrap; horizontal-alignment: center; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    transcript := Transcript { rows: root.rows; visible: !root.fresh; }
+                    if root.fresh: ScrollView {
+                        x: (parent.width - self.width) / 2;
+                        width: min(parent.width - 32px, 960px);
+                        VerticalLayout {
+                            padding-top: root.height > 700px ? 84px : 12px;
+                            spacing: 12px;
+                            alignment: start;
+                            Words { text: "What are we making?"; font-size: 30px; }
+                            Words { text: root.fresh-note; font-size: Theme.reading; color: Theme.mute; wrap: word-wrap; }
+                            Rectangle { height: 6px; }
+                            if root.width >= 680px: VerticalLayout {
+                                spacing: 12px;
+                                for n in 2: HorizontalLayout {
+                                    spacing: 12px;
+                                    StartAction { action: root.starts[n * 2]; }
+                                    StartAction { action: root.starts[n * 2 + 1]; }
+                                }
+                            }
+                            if root.width < 680px: VerticalLayout { spacing: 8px; for start in root.starts: StartAction { action: start; } }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: composer.preferred-height + 20px;
+                    composer := Composer {
+                        x: (parent.width - self.width) / 2;
+                        y: 8px;
+                        width: min(parent.width - 32px, 960px);
+                        height: self.preferred-height;
+                        data: root.prompt;
+                        ask: root.ask;
+                        pulse: root.pulse;
+                    }
+                }
+            }
+            if root.show-sidebar && !root.narrow: Aside { data: root.sidebar; pulse: root.pulse; narrow: root.narrow; }
+        }
+
+        if root.show-sidebar && root.narrow: Rectangle {
+            x: 0px;
+            y: 50px;
+            width: parent.width;
+            height: parent.height - 50px;
+            background: Theme.shade;
+            animate opacity { duration: 160ms; }
+            TouchArea {
+                clicked => { Do.run("sidebar", ""); }
+                accessible-role: button;
+                accessible-label: "Close sidebar";
+            }
+        }
+        if root.show-sidebar && root.narrow: Rectangle {
+            x: parent.width - self.width - 8px;
+            y: 50px;
+            width: min(340px, parent.width - 32px);
+            height: parent.height - 58px;
+            background: Theme.bg;
+            border-radius: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line-rest;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: Theme.shade;
+            clip: true;
+            Aside { x: 8px; width: parent.width - 12px; data: root.sidebar; pulse: root.pulse; narrow: root.narrow; }
+        }
+
+        if root.suggestions.length > 0: Card {
+            x: composer.absolute-position.x;
+            width: composer.width;
+            height: min(238px, min(root.height * 0.4, 12px + 36px * root.suggestions.length));
+            y: composer.absolute-position.y - self.height - 6px;
+            border-width: 1px;
+            border-color: Theme.line-rest;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: Theme.shade;
+            results := ListView {
+                x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
+                property <int> selected: root.suggestion;
+                changed selected => { self.content-y = clamp(self.content-y, -self.selected * 36px, self.visible-height - (self.selected + 1) * 36px); }
+                for option[n] in root.suggestions: Row {
+                    width: results.visible-width; height: 36px;
+                    here: n == root.suggestion;
+                    label: option.text;
+                    clicked => { Do.run("complete", option.id); }
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 12px;
+                        Words { text: option.text; color: n == root.suggestion ? Theme.accent : Theme.fg; horizontal-stretch: 0; }
+                        Note { text: option.note; overflow: elide; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+        if root.leader != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height;
+            width: min(parent.width, 760px);
+            height: hints.preferred-height;
+            background: Theme.bg;
+            border-radius: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.line-rest;
+            hints := VerticalLayout {
+                padding: 20px;
+                Words { text: root.leader; wrap: word-wrap; }
+            }
+        }
+
+        veil := Rectangle {
+            visible: root.dialog != "";
+            background: Theme.shade;
+            opacity: root.dialog != "" ? 1 : 0;
+            animate opacity { duration: 150ms; easing: ease-out; }
+            TouchArea { clicked => { Do.run("shut", ""); } }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(12px, min(parent.height * 0.1, parent.height - self.height - 12px));
+                width: min(parent.width - 24px, root.dialog == "image" ? parent.width - 48px : root.dialog == "shell" ? 760px : 640px);
+                height: root.dialog == "image" ? parent.height - 48px : root.dialog == "shell" ? min(parent.height - 24px, parent.height * 0.7) : min(parent.height - 24px, min(600px, (root.dialog == "guard" ? 312px : 162px) + root.items.length * 40px));
+                background: Theme.bg;
+                border-radius: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.line-rest;
+                animate y { duration: 170ms; easing: ease-out; }
+                TouchArea { }
+                if root.dialog == "image": Image {
+                    width: parent.width - 24px;
+                    height: parent.height - 24px;
+                    source: root.picture;
+                    image-fit: contain;
+                }
+                VerticalLayout {
+                    visible: root.dialog != "image";
+                    padding: 16px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout { alignment: center; Glyph { name: root.dialog == "guard" ? "shield" : root.dialog == "shell" ? "term" : "search"; tint: Theme.accent; size: 20px; } }
+                        Words { text: root.dialog-title; font-size: Theme.heading; horizontal-stretch: 1; }
+                        Button { icon: "x"; label: "Close"; small: true; clicked => { Do.run("shut", ""); } }
+                    }
+                    Card {
+                        height: root.dialog == "list" ? 46px : 0px;
+                        visible: root.dialog == "list";
+                        search := TextInput {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            color: Theme.fg;
+                            font-family: Theme.font;
+                            font-size: 16px;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accessible-label: "Search";
+                            edited => { Do.run("query", self.text); }
+                        }
+                    }
+                    if root.dialog == "guard": VerticalLayout {
+                        spacing: 8px;
+                        Modes { mode: root.sidebar.guard; background: Theme.raise; }
+                        Words { text: root.guard-say; wrap: word-wrap; }
+                        Note { text: root.guard-own; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            for stat in root.stats: Card {
+                                VerticalLayout {
+                                    padding: 10px;
+                                    Words { text: stat.note; font-size: Theme.heading; color: Theme.accent; }
+                                    Note { text: stat.text; overflow: elide; }
+                                }
+                            }
+                        }
+                        Note { text: root.items.length == 0 ? "No recent decisions" : "Recent decisions across sessions"; }
+                    }
+                    if root.dialog == "shell": Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.raise;
+                        border-radius: 12px;
+                        ScrollView {
+                            VerticalLayout {
+                                padding: 14px;
+                                Mono { text: root.shell-output; color: Theme.fg; }
+                            }
+                        }
+                    }
+                    if root.dialog == "shell": HorizontalLayout {
+                        spacing: 8px;
+                        Note { text: "Updates live while the shell is running"; horizontal-stretch: 1; }
+                        Button { text: "Done"; primary: true; clicked => { Do.run("shut", ""); } }
+                    }
+                    chosen := ListView {
+                        vertical-stretch: 1;
+                        visible: root.dialog == "list" || root.dialog == "guard";
+                        for item[n] in root.items: VerticalLayout {
+                            width: chosen.visible-width;
+                            Rectangle {
+                                height: 40px;
+                                border-radius: 12px;
+                                background: (n == root.at && root.dialog == "list") || pick.has-hover ? Theme.raise2 : transparent;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 10px;
+                                    Words { text: item.text; overflow: elide; horizontal-stretch: 0; max-width: parent.width * 0.65; }
+                                    Note { text: item.note; overflow: elide; horizontal-stretch: 1; }
+                                    Note { text: item.group; }
+                                    if item.on: VerticalLayout { alignment: center; Glyph { name: "check"; tint: Theme.accent; } }
+                                }
+                                pick := Press { label: item.text; clicked => { Do.run("picked", n); } }
+                            }
+                        }
+                    }
+                    if root.dialog == "guard": HorizontalLayout {
+                        spacing: 8px;
+                        if root.guard-own == "Set for this session.": Button { text: "Remove this setting"; fill: true; clicked => { Do.run("guard-set", "default"); } }
+                        Button { text: "Forget verdicts"; fill: true; clicked => { Do.run("guard-forget", ""); } }
+                        Button { text: "Reset statistics"; fill: true; clicked => { Do.run("guard-reset", ""); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button { text: "Done"; primary: true; clicked => { Do.run("shut", ""); } }
+                    }
+                }
+            }
+        }
+
+        if root.toast != "": Rectangle {
+            x: parent.width - self.width - 20px;
+            y: parent.height - self.height - 150px;
+            width: min(parent.width - 40px, said.preferred-width + 32px);
+            height: said.preferred-height + 20px;
+            background: Theme.raise2;
+            border-radius: Theme.card;
+            animate opacity { duration: 180ms; easing: ease-out; }
+            said := Words { x: 16px; width: parent.width - 32px; text: root.toast; wrap: word-wrap; }
+        }
+    }
+}
