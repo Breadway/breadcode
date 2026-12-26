@@ -230,8 +230,13 @@ export component Transcript inherits Rectangle {
     in property <[UiRow]> rows;
     // Follow what arrives, until the reader scrolls up.
     in-out property <bool> stick: true;
-    out property <bool> at-end: list.content-y <= min(0px, list.visible-height - list.content-height) + 2px;
+    // Close enough to the bottom to count as there: a streaming reply moves
+    // the end away while the reader is still scrolling towards it.
+    out property <bool> at-end: list.content-y <= min(0px, list.visible-height - list.content-height) + 48px;
     property <bool> moving: false;
+    // Where the reader's scrolling last took the view: 1 older, -1 newer.
+    property <int> heading: 0;
+    property <length> last-y;
 
     public function to-end() {
         root.moving = false;
@@ -250,18 +255,31 @@ export component Transcript inherits Rectangle {
             min(0px, list.visible-height - list.content-height),
             0px
         );
-        root.stick = list.content-y <= min(0px, list.visible-height - list.content-height) + 2px;
+        root.stick = by > 0 && root.at-end;
     }
 
-    // A wheel scroll moves content-y over several frames. Wait for it to
-    // settle before deciding whether the reader is at the bottom again.
+    // A wheel scroll moves content-y over many frames. This fires once it has
+    // been still for a while, and the list will then accept being moved.
     settle := Timer {
-        interval: 150ms;
+        interval: 250ms;
         running: false;
         triggered => {
+            self.running = false;
             root.moving = false;
-            root.stick = list.content-y <= min(0px, list.visible-height - list.content-height) + 2px;
+            if root.heading < 0 && root.at-end {
+                root.stick = true;
+            }
+            root.heading = 0;
+            if root.stick {
+                list.content-y = min(0px, list.visible-height - list.content-height);
+            }
         }
+    }
+
+    // restart() does nothing to a timer that has not been started.
+    function wait-to-settle() {
+        settle.running = true;
+        settle.restart();
     }
 
     list := ListView {
@@ -280,18 +298,28 @@ export component Transcript inherits Rectangle {
                 self.content-y = min(0px, self.visible-height - self.content-height);
             }
         }
-        // The list adjusts content-y on its own while rows settle. Only use
-        // user scroll events (scrolled) to stop following; re-engage whenever
-        // the list arrives back at the bottom.
+        // A scroll event alone says nothing: the wheel turned down at the
+        // bottom sends one too. Only moving away from the end stops following.
+        // The list also shifts content-y by itself as rows are measured, so
+        // this is only read while the reader is scrolling.
         changed content-y => {
-            if !root.moving && self.content-y <= min(0px, self.visible-height - self.content-height) + 2px {
-                root.stick = true;
+            if root.moving {
+                if self.content-y > root.last-y + 1px && self.content-y > min(0px, self.visible-height - self.content-height) + 2px {
+                    root.heading = 1;
+                    root.stick = false;
+                } else if self.content-y < root.last-y - 1px {
+                    root.heading = -1;
+                    if root.at-end {
+                        root.stick = true;
+                    }
+                }
+                root.wait-to-settle();
             }
+            root.last-y = self.content-y;
         }
         scrolled => {
             root.moving = true;
-            root.stick = false;
-            settle.restart();
+            root.wait-to-settle();
         }
         for row in root.rows: Line {
             width: list.visible-width;
@@ -299,7 +327,7 @@ export component Transcript inherits Rectangle {
         }
     }
 
-    if !root.stick: Rectangle {
+    if !root.stick && !root.at-end: Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - 42px;
         width: 140px;
