@@ -1,0 +1,437 @@
+//! One session as it is on the server, kept up to date by its events.
+
+use serde_json::{Value, json};
+
+/// Messages in the server's own shape.
+#[derive(Default, Debug)]
+pub struct Session {
+    pub id: String,
+    pub messages: Vec<Value>,
+    /// Prompts sent while working, not yet taken up.
+    pub queued: Vec<(String, String)>,
+    pub running: bool,
+    /// Messages from this one on have been undone.
+    pub reverted: Option<String>,
+    /// Why the last turn did not end well, or why it is being tried again.
+    pub trouble: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Change {
+    Nothing,
+    Updated,
+    /// The events are not enough: ask the server for the session again.
+    Reload,
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+impl Session {
+    pub fn new(id: &str) -> Self {
+        Self {
+            id: id.into(),
+            ..Self::default()
+        }
+    }
+
+    /// The assistant message an event is about, made if it is new.
+    fn assistant(&mut self, data: &Value) -> Option<&mut Value> {
+        let id = data["assistantMessageID"].as_str()?;
+        let found = self.messages.iter().rposition(|m| m["id"] == id);
+        let index = found.unwrap_or_else(|| {
+            self.messages
+                .push(json!({"id": id, "type": "assistant", "time": {}, "content": []}));
+            self.messages.len() - 1
+        });
+        self.messages.get_mut(index)
+    }
+
+    /// The part of this kind with this number among those of its kind.
+    fn part<'a>(message: &'a mut Value, kind: &str, ordinal: u64) -> Option<&'a mut Value> {
+        let content = message["content"].as_array_mut()?;
+        let have = content.iter().filter(|p| p["type"] == kind).count() as u64;
+        for _ in have..=ordinal {
+            content.push(json!({"type": kind, "text": ""}));
+        }
+        content
+            .iter_mut()
+            .filter(|p| p["type"] == kind)
+            .nth(ordinal as usize)
+    }
+
+    fn tool<'a>(message: &'a mut Value, id: &str) -> Option<&'a mut Value> {
+        let content = message["content"].as_array_mut()?;
+        let found = content
+            .iter()
+            .position(|p| p["type"] == "tool" && p["id"] == id);
+        let index = found.unwrap_or_else(|| {
+            content.push(json!({"type": "tool", "id": id, "name": "", "state": {"status": "streaming", "input": {}}, "time": {}}));
+            content.len() - 1
+        });
+        content.get_mut(index)
+    }
+
+    /// Take the server's copy. It is the truth about which messages there are,
+    /// but may not yet hold all that has been heard of one still arriving.
+    pub fn load(&mut self, mut messages: Vec<Value>) {
+        // What has started since the copy was made is kept. Ids run in order.
+        let newest = messages.last().map(|m| text(&m["id"]).to_owned());
+        let unseen: Vec<Value> = self
+            .messages
+            .iter()
+            .filter(|m| m["type"] == "assistant")
+            .filter(|m| newest.as_deref().is_some_and(|n| text(&m["id"]) > n))
+            .cloned()
+            .collect();
+        for new in &mut messages {
+            if new["type"] != "assistant" {
+                continue;
+            }
+            let Some(old) = self.messages.iter().find(|m| m["id"] == new["id"]) else {
+                continue;
+            };
+            keep_heard(old, new);
+        }
+        messages.extend(unseen);
+        self.messages = messages;
+    }
+
+    /// Apply an event of this session.
+    pub fn apply(&mut self, event: &Value) -> Change {
+        let kind = text(&event["type"]);
+        let data = &event["data"];
+        let at = event["created"].clone();
+        let ordinal = data["ordinal"].as_u64().unwrap_or(0);
+        match kind {
+            "session.execution.started" => {
+                self.running = true;
+                self.trouble.clear();
+            }
+            "session.execution.succeeded"
+            | "session.execution.failed"
+            | "session.execution.interrupted" => {
+                self.running = false;
+                if kind.ends_with("failed") {
+                    self.trouble = text(&data["error"]["message"]).into();
+                }
+                // Whatever was missed or only partly heard is put right now.
+                return Change::Reload;
+            }
+            "session.text.started" | "session.reasoning.started" => {
+                let part = kind.split('.').nth(1).unwrap_or_default().to_owned();
+                if let Some(m) = self.assistant(data) {
+                    Self::part(m, &part, ordinal);
+                }
+            }
+            "session.text.delta" | "session.reasoning.delta" => {
+                let part = kind.split('.').nth(1).unwrap_or_default().to_owned();
+                if let Some(p) = self
+                    .assistant(data)
+                    .and_then(|m| Self::part(m, &part, ordinal))
+                {
+                    let whole = format!("{}{}", text(&p["text"]), text(&data["delta"]));
+                    p["text"] = whole.into();
+                }
+            }
+            "session.text.ended" | "session.reasoning.ended" => {
+                let part = kind.split('.').nth(1).unwrap_or_default().to_owned();
+                if let Some(p) = self
+                    .assistant(data)
+                    .and_then(|m| Self::part(m, &part, ordinal))
+                {
+                    p["text"] = data["text"].clone();
+                }
+            }
+            "session.tool.input.started"
+            | "session.tool.called"
+            | "session.tool.progress"
+            | "session.tool.success"
+            | "session.tool.failed" => {
+                let id = text(&data["id"]).to_owned();
+                let Some(t) = self.assistant(data).and_then(|m| Self::tool(m, &id)) else {
+                    return Change::Nothing;
+                };
+                match kind {
+                    "session.tool.input.started" => t["name"] = data["name"].clone(),
+                    "session.tool.called" => {
+                        t["state"]["status"] = "running".into();
+                        t["state"]["input"] = data["input"].clone();
+                        t["time"]["ran"] = at;
+                    }
+                    "session.tool.progress" => t["state"]["metadata"] = data["metadata"].clone(),
+                    _ => {
+                        let good = kind.ends_with("success");
+                        t["state"]["status"] = if good { "completed" } else { "error" }.into();
+                        t["state"]["content"] = data["content"].clone();
+                        t["state"]["metadata"] = data["metadata"].clone();
+                        if !good {
+                            t["state"]["error"] = data["error"].clone();
+                        }
+                        t["time"]["completed"] = at;
+                    }
+                }
+            }
+            "session.step.started" => {
+                if let Some(m) = self.assistant(data) {
+                    m["agent"] = data["agent"].clone();
+                    m["model"] = data["model"].clone();
+                    m["time"]["created"] = data["started"].clone();
+                }
+            }
+            "session.step.ended" | "session.step.failed" => {
+                if let Some(m) = self.assistant(data) {
+                    m["time"]["completed"] = at;
+                    m["tokens"] = data["tokens"].clone();
+                    if kind.ends_with("failed") {
+                        m["error"] = data["error"].clone();
+                    }
+                }
+            }
+            "session.retry.scheduled" => {
+                self.trouble = format!("Trying again: {}", text(&data["error"]["message"]));
+            }
+            "session.inbox.enqueued" => {
+                let item = &data["item"];
+                if item["type"] != "user" {
+                    return Change::Nothing;
+                }
+                self.queued.push((
+                    text(&data["inboxID"]).into(),
+                    text(&item["payload"]["text"]).into(),
+                ));
+            }
+            "session.inbox.delivered" | "session.inbox.cancelled" => {
+                let id = text(&data["inboxID"]);
+                let found = self.queued.iter().position(|q| q.0 == id);
+                if kind.ends_with("delivered") {
+                    let said = found.map(|i| self.queued.remove(i).1);
+                    if let Some(said) = said
+                        && !self.messages.iter().any(|m| m["id"] == id)
+                    {
+                        self.messages
+                            .push(json!({"id": id, "type": "user", "text": said, "time": {"created": at}}));
+                        return Change::Updated;
+                    }
+                    // Something else was taken up, which only the server can show.
+                    return Change::Reload;
+                }
+                if let Some(i) = found {
+                    self.queued.remove(i);
+                }
+            }
+            "session.synthetic"
+            | "session.compaction.ended"
+            | "session.compaction.started"
+            | "session.compaction.failed"
+            | "session.shell.started"
+            | "session.shell.ended"
+            | "session.model.selected"
+            | "session.agent.selected"
+            | "session.revert.staged"
+            | "session.revert.cleared"
+            | "session.revert.committed"
+            | "session.skill.activated" => {
+                return Change::Reload;
+            }
+            _ => return Change::Nothing,
+        }
+        Change::Updated
+    }
+
+    /// Tokens in the context at the last step that said.
+    pub fn context(&self) -> u64 {
+        let last = self
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m["tokens"]["input"].is_number());
+        let Some(t) = last.map(|m| &m["tokens"]) else {
+            return 0;
+        };
+        let n = |v: &Value| v.as_u64().unwrap_or(0);
+        n(&t["input"]) + n(&t["output"]) + n(&t["reasoning"]) + n(&t["cache"]["read"])
+    }
+}
+
+fn keep_heard(old: &Value, new: &mut Value) {
+    let Some(had) = old["content"].as_array() else {
+        return;
+    };
+    let Some(content) = new["content"].as_array_mut() else {
+        return;
+    };
+    // A tool that was heard to end has not started again.
+    for had in had.iter().filter(|p| p["type"] == "tool") {
+        let done = |p: &Value| matches!(text(&p["state"]["status"]), "completed" | "error");
+        if let Some(new) = content.iter_mut().find(|p| p["id"] == had["id"])
+            && done(had)
+            && !done(new)
+        {
+            *new = had.clone();
+        }
+    }
+    for kind in ["text", "reasoning"] {
+        for (n, part) in had.iter().filter(|p| p["type"] == kind).enumerate() {
+            let heard = text(&part["text"]);
+            match content.iter_mut().filter(|p| p["type"] == kind).nth(n) {
+                Some(new) => {
+                    let now = text(&new["text"]);
+                    if heard.len() > now.len() && heard.starts_with(now) {
+                        new["text"] = heard.into();
+                    }
+                }
+                None => content.push(part.clone()),
+            }
+        }
+    }
+}
+
+/// Which session an event is about, if it is about one.
+pub fn about(event: &Value) -> Option<&str> {
+    let data = &event["data"];
+    data["sessionID"]
+        .as_str()
+        .or_else(|| data["form"]["sessionID"].as_str())
+        .or_else(|| data["info"]["sessionID"].as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(kind: &str, data: Value) -> Value {
+        json!({"type": kind, "created": 5, "data": data})
+    }
+
+    fn run(session: &mut Session, events: &[(&str, Value)]) {
+        for (kind, data) in events {
+            session.apply(&event(kind, data.clone()));
+        }
+    }
+
+    #[test]
+    fn deltas_build_text_and_the_end_replaces_them() {
+        let mut s = Session::new("ses_1");
+        let m = |extra: Value| {
+            let mut all = json!({"assistantMessageID": "msg_a", "ordinal": 0});
+            all.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            all
+        };
+        run(
+            &mut s,
+            &[
+                ("session.text.started", m(json!({}))),
+                ("session.text.delta", m(json!({"delta": "Hel"}))),
+                ("session.text.delta", m(json!({"delta": "lo"}))),
+            ],
+        );
+        assert_eq!(s.messages[0]["content"][0]["text"], "Hello");
+        run(
+            &mut s,
+            &[("session.text.ended", m(json!({"text": "Hello!"})))],
+        );
+        assert_eq!(s.messages[0]["content"][0]["text"], "Hello!");
+        assert_eq!(s.messages.len(), 1);
+    }
+
+    #[test]
+    fn a_delta_heard_without_its_start_is_not_lost() {
+        let mut s = Session::new("ses_1");
+        run(
+            &mut s,
+            &[(
+                "session.text.delta",
+                json!({"assistantMessageID": "m", "ordinal": 1, "delta": "x"}),
+            )],
+        );
+        assert_eq!(s.messages[0]["content"][1]["text"], "x");
+    }
+
+    #[test]
+    fn a_tool_goes_from_called_to_done() {
+        let mut s = Session::new("ses_1");
+        let d = |extra: Value| {
+            let mut all = json!({"assistantMessageID": "m", "id": "call_1"});
+            all.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            all
+        };
+        run(
+            &mut s,
+            &[
+                ("session.tool.input.started", d(json!({"name": "shell"}))),
+                (
+                    "session.tool.called",
+                    d(json!({"input": {"command": "ls"}})),
+                ),
+            ],
+        );
+        assert_eq!(s.messages[0]["content"][0]["state"]["status"], "running");
+        run(
+            &mut s,
+            &[(
+                "session.tool.success",
+                d(json!({"content": [{"type": "text", "text": "a"}]})),
+            )],
+        );
+        assert_eq!(s.messages[0]["content"][0]["state"]["status"], "completed");
+        assert_eq!(s.messages[0]["content"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_copy_that_is_behind_takes_nothing_back() {
+        let mut s = Session::new("ses_1");
+        run(
+            &mut s,
+            &[(
+                "session.text.delta",
+                json!({"assistantMessageID": "m", "ordinal": 0, "delta": "Hello"}),
+            )],
+        );
+        s.load(vec![json!({"id": "m", "type": "assistant", "content": []})]);
+        assert_eq!(s.messages[0]["content"][0]["text"], "Hello");
+        s.load(vec![json!({"id": "m", "type": "assistant", "content": [{"type": "text", "text": "Hello there"}]})]);
+        assert_eq!(s.messages[0]["content"][0]["text"], "Hello there");
+        s.load(Vec::new());
+        assert!(s.messages.is_empty());
+    }
+
+    #[test]
+    fn the_end_of_a_turn_asks_for_the_session_again() {
+        let mut s = Session::new("ses_1");
+        assert_eq!(
+            s.apply(&event("session.execution.started", json!({}))),
+            Change::Updated
+        );
+        assert!(s.running);
+        assert_eq!(
+            s.apply(&event("session.execution.succeeded", json!({}))),
+            Change::Reload
+        );
+        assert!(!s.running);
+    }
+
+    #[test]
+    fn a_queued_prompt_becomes_a_message() {
+        let mut s = Session::new("ses_1");
+        run(
+            &mut s,
+            &[(
+                "session.inbox.enqueued",
+                json!({"inboxID": "msg_q", "item": {"type": "user", "payload": {"text": "next"}}}),
+            )],
+        );
+        assert_eq!(s.queued.len(), 1);
+        run(
+            &mut s,
+            &[("session.inbox.delivered", json!({"inboxID": "msg_q"}))],
+        );
+        assert!(s.queued.is_empty());
+        assert_eq!(s.messages[0]["text"], "next");
+    }
+}
