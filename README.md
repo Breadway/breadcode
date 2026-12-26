@@ -8,9 +8,9 @@ or start it in a folder with `breadcode [FOLDER]`. It uses the OpenCode V2
 service and real sessions.
 
 - **Sessions and projects** are in the left sidebar (Ctrl+X then B). The right
-  sidebar (Ctrl+X then I) has running shells and subagents, todos, changed files,
-  context, jev-guard and usage limits. Click a running shell for live output, or
-  a subagent for its session. Ctrl+X then L searches all sessions.
+  sidebar (Ctrl+X then I) has running shells and subagents, context, jev-guard
+  and usage limits. Click a running shell for live output, or a subagent for its
+  session. Ctrl+X then L searches all sessions.
 - **The transcript** folds steps, shows tool calls, diffs, images and Markdown.
   Ctrl+X then V cycles folded, every step, or every step opened. Ctrl+X then D
   opens the changed files and diffs.

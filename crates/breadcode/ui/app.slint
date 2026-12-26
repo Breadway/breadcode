@@ -209,63 +209,6 @@ component Aside inherits Rectangle {
                     }
                 }
             }
-            Card {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 8px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        VerticalLayout { alignment: center; Glyph { name: "check"; tint: Theme.accent; } }
-                        Words { text: "Todos"; horizontal-stretch: 1; }
-                        Button { icon: "plus"; small: true; label: "Add a todo"; clicked => { Do.run("add-todo", ""); } }
-                    }
-                    if data.todos.length == 0: Note { text: "Nothing planned in this session yet."; wrap: word-wrap; }
-                    for todo in data.todos: Rectangle {
-                        height: 32px;
-                        border-radius: Theme.control;
-                        background: todo-press.has-hover ? Theme.raise2 : transparent;
-                        animate background { duration: 130ms; }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 4px;
-                            spacing: 8px;
-                            Rectangle {
-                                width: 16px; height: 16px; border-radius: 5px;
-                                border-width: 1px;
-                                border-color: todo.done ? Theme.accent : Theme.line-rest;
-                                background: todo.done ? Theme.accent : transparent;
-                                if todo.done: Glyph { x: 2px; y: 2px; name: "check"; size: 12px; tint: Theme.on; }
-                            }
-                            Words { text: todo.text; overflow: elide; horizontal-stretch: 1; color: todo.done ? Theme.mute : Theme.fg; }
-                            Button { icon: "x"; small: true; ink: Theme.mute; label: "Remove todo"; clicked => { Do.run("remove-todo", todo.id); } }
-                        }
-                        todo-press := Press { label: todo.text; clicked => { Do.run("toggle-todo", todo.id); } }
-                    }
-                }
-            }
-            if data.files.length > 0: Card {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        VerticalLayout { alignment: center; Glyph { name: "diff"; tint: Theme.accent; } }
-                        Words { text: "Changed files"; horizontal-stretch: 1; }
-                        Note { text: data.files.length + " files"; }
-                    }
-                    for file in data.files: Row {
-                        label: "Show diff for " + file.text;
-                        clicked => { Do.run("diff", file.id); }
-                        HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
-                            spacing: 8px;
-                            Words { text: file.text; overflow: elide; horizontal-stretch: 1; }
-                            Note { text: file.note; }
-                        }
-                    }
-                }
-            }
             if data.context != "": Card {
                 VerticalLayout {
                     padding: 14px;
