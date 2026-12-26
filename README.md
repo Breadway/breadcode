@@ -3,7 +3,12 @@
 A native frontend for [OpenCode](https://opencode.ai), built for Knead and
 Bread OS.
 
-**Status: a plan. There is no code yet.**
+**Status: a plan. There is no app code yet.** The app will be Rust and Slint.
+
+[mockup.html](mockup.html) is a design reference for how it should look and
+work; none of its code goes into the app. Open it in a browser. It holds one
+example session. Run `scripts/mockup-data.py` to see it with your own, which
+stay on your machine.
 
 ## Why
 
@@ -36,6 +41,8 @@ built.
 - A prompt editor that grows, with file mentions, models and agents
 - Plans and todos for the session in one place, beside the conversation
 - Permission prompts show the full command or edit before anything runs
+- The jev-guard mode of each session is shown and set in the app, with its
+  latest decisions
 
 ### Working with the rest of BOS
 
