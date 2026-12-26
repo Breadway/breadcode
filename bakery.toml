@@ -1,7 +1,7 @@
 name = "breadcode"
 description = "A native frontend for OpenCode, built for Knead and Bread OS"
 binaries = ["breadcode"]
-system_deps = ["fontconfig", "libxkbcommon", "wayland", "libegl"]
+system_deps = ["fontconfig", "libxkbcommon", "wayland", "libglvnd"]
 optional_system_deps = []
 bread_deps = []
 license_file = "LICENSE"
