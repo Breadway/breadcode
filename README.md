@@ -10,10 +10,12 @@ service and real sessions.
 - **Sessions and projects** are in the left sidebar (Ctrl+X then B). The right
   sidebar (Ctrl+X then I) has running shells and subagents, context, jev-guard
   and usage limits. Click a running shell for live output, or a subagent for its
-  session. Ctrl+X then L searches all sessions.
-- **The transcript** folds steps, shows tool calls, diffs, images and Markdown.
-  Ctrl+X then V cycles folded, every step, or every step opened. Ctrl+X then D
-  opens the changed files and diffs.
+  session. Ctrl+X then L searches all sessions, and `/resume` (or `/sessions`)
+  switches sessions too.
+- **The transcript** folds steps, shows tool calls, diffs, images and Markdown,
+  and follows new replies while you are at the bottom. Ctrl+X then V cycles
+  folded, every step, or every step opened. Ctrl+X then D opens the changed
+  files and diffs.
 - **The prompt** grows as you write. `/` lists commands and skills, `@` searches
   files (`@path` mention), `!` runs a shell command. `/btw question` asks a
   side question from the session context without adding to the conversation.
