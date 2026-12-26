@@ -1842,6 +1842,7 @@ impl App {
             "active": self.active_items().iter().map(|a| json!({"kind": a.kind.as_str(), "id": a.id.as_str(), "title": a.title.as_str(), "note": a.note.as_str()})).collect::<Vec<_>>(),
             "shell_output": self.shell_output,
             "sessions_open": self.sessions_open,
+            "following": ui.get_following(),
             "nav": ui.get_nav().iter().map(|n| json!({"kind": n.kind.as_str(), "id": n.id.as_str(), "title": n.title.as_str()})).collect::<Vec<_>>(),
             "todos": ui.get_sidebar().todos.iter().map(|t| json!({"text": t.text.as_str(), "done": t.done})).collect::<Vec<_>>(),
             "files": ui.get_sidebar().files.iter().map(|f| json!({"path": f.id.as_str(), "text": f.text.as_str(), "note": f.note.as_str()})).collect::<Vec<_>>(),

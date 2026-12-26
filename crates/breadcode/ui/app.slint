@@ -334,7 +334,7 @@ component NavPanel inherits Rectangle {
                 padding-bottom: 6px;
                 spacing: 6px;
                 Words { text: "Sessions"; font-size: Theme.heading; horizontal-stretch: 1; }
-                if root.narrow: Button { icon: "x"; small: true; label: "Close sessions"; clicked => { Do.run("sessions-panel", ""); } }
+                Button { icon: "panel-left"; small: true; ink: Theme.mute; label: "Collapse sessions panel"; clicked => { Do.run("sessions-panel", ""); } }
                 Button { icon: "plus"; small: true; primary: true; label: "New session"; clicked => { Do.run("new", ""); } }
             }
             for row in root.data: Rectangle {
@@ -572,6 +572,7 @@ export component Main inherits Window {
     in-out property <string> query <=> search.text;
     in-out property <string> draft <=> composer.text;
     out property <int> cursor: composer.cursor;
+    out property <bool> following: transcript.stick;
 
     public function focus-prompt() { composer.take-keys(); }
     public function focus-dialog() { search.focus(); }
