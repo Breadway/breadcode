@@ -1,0 +1,1463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>breadcode mockup</title>
+<style>
+  :root {
+    --bg: #0b0e0f;
+    --bg-2: #0e1213;
+    --surface: #14191b;
+    --surface-2: #181e20;
+    --surface-3: #1c2326;
+    --border: #222a2d;
+    --border-soft: #1a2123;
+    --text: #e7ecee;
+    --muted: #8a969c;
+    --dim: #5f6a70;
+    --accent: #8ecbf0;
+    --accent-soft: #173042;
+    --accent-line: #2c5a76;
+    --accent-ink: #071319;
+    --green: #85d3a0;
+    --red: #f08f8f;
+    --yellow: #e7c47f;
+    --radius: 12px;
+    --radius-sm: 9px;
+    --shadow: 0 12px 32px rgba(0, 0, 0, .28);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Varela Round", "Noto Sans", sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .icon {
+    width: 18px;
+    height: 18px;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+  }
+
+  .icon.sm { width: 15px; height: 15px; }
+  .icon.lg { width: 21px; height: 21px; }
+
+  button {
+    font: inherit;
+    color: inherit;
+    border: 0;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  /* Knead top bar */
+  .topbar {
+    height: 46px;
+    background: #0d1011;
+    border-bottom: 1px solid #161c1e;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 0 18px;
+    user-select: none;
+  }
+
+  .topbar-left, .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .topbar-right { justify-content: flex-end; gap: 16px; }
+
+  .ws {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 12px;
+    display: grid;
+    place-items: center;
+  }
+
+  .ws:hover { background: var(--surface-2); color: var(--text); }
+
+  .ws.active {
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 700;
+  }
+
+  .bar-search {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: var(--text);
+    margin-left: 6px;
+  }
+
+  .bar-search:hover { background: var(--surface-2); }
+
+  .topbar-center {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  .clock { font-weight: 600; letter-spacing: .2px; }
+  .date { color: #b9c3c8; }
+  .moon { color: var(--text); margin-left: 4px; }
+  .notif-badge {
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 10px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+  }
+
+  .stat {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #bdc7cb;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .stat .icon { width: 15px; height: 15px; color: #aeb8bd; }
+
+  /* App shell */
+  .app {
+    height: calc(100vh - 46px);
+    display: grid;
+    grid-template-columns: 76px 292px minmax(0, 1fr) 336px;
+    min-height: 0;
+  }
+
+  /* Left rail */
+  .rail {
+    background: #0c1011;
+    border-right: 1px solid var(--border-soft);
+    padding: 18px 8px 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .brand-tile {
+    width: 40px;
+    height: 40px;
+    margin-bottom: 12px;
+    border-radius: 12px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 6px 18px rgba(142, 203, 240, .12);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .brand-tile .icon { width: 20px; height: 20px; stroke-width: 2.2; }
+
+  .rail-item {
+    width: 62px;
+    min-height: 58px;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    color: #9aa5aa;
+    font-size: 10px;
+    letter-spacing: .1px;
+    transition: background .15s, color .15s;
+  }
+
+  .rail-item .icon { width: 20px; height: 20px; }
+
+  .rail-item:hover {
+    background: #141a1c;
+    color: var(--text);
+  }
+
+  .rail-item.active {
+    background: #1a2124;
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px #242d31;
+  }
+
+  .rail-item.active .icon { color: var(--accent); }
+
+  .rail-spacer { flex: 1; }
+
+  .rail-avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  /* Sessions sidebar */
+  .sessions {
+    background: var(--bg-2);
+    border-right: 1px solid var(--border-soft);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 22px 14px 16px;
+  }
+
+  .side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+    padding: 0 2px;
+  }
+
+  .wordmark {
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: -.3px;
+  }
+
+  .wordmark span { color: var(--accent); }
+
+  .new-session {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 6px 18px rgba(142, 203, 240, .16);
+  }
+
+  .new-session:hover { background: #a2d8f7; }
+  .new-session .icon { stroke-width: 2.2; width: 16px; height: 16px; }
+
+  .search {
+    height: 38px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    margin-bottom: 18px;
+  }
+
+  .search .icon { width: 15px; height: 15px; color: #7f8c91; }
+  .search span { flex: 1; font-size: 12px; }
+
+  kbd {
+    font: 10px "Varela Round", sans-serif;
+    color: #87949a;
+    background: #1b2225;
+    border: 1px solid #293236;
+    border-radius: 5px;
+    padding: 2px 5px;
+  }
+
+  .side-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #6e7a80;
+    font-size: 10px;
+    letter-spacing: .9px;
+    text-transform: uppercase;
+    padding: 0 4px;
+    margin: 8px 0 8px;
+  }
+
+  .session {
+    display: block;
+    padding: 10px 11px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    margin-bottom: 4px;
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .session:hover { background: #12181a; }
+
+  .session.active {
+    background: var(--surface-2);
+    border-color: #273034;
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  .session-top {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #465257;
+    flex: none;
+  }
+
+  .session.active .status-dot {
+    background: var(--accent);
+    box-shadow: 0 0 0 3px rgba(142, 203, 240, .12);
+  }
+
+  .session-name {
+    flex: 1;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #d7dfe2;
+  }
+
+  .session.active .session-name { color: var(--text); }
+  .session-time { color: #657177; font-size: 10px; }
+  .session-sub { color: #6e7a80; font-size: 10.5px; margin-top: 3px; padding-left: 13px; }
+
+  .sessions-spacer { flex: 1; }
+
+  .side-footer {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-soft);
+  }
+
+  .project-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border-soft);
+    margin-bottom: 10px;
+  }
+
+  .project-line .icon { color: var(--accent); width: 16px; height: 16px; }
+
+  .project-meta { min-width: 0; flex: 1; }
+  .project-name { font-size: 12px; color: #dbe2e5; }
+  .project-path { font-size: 10px; color: #6d797f; }
+
+  .branch-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: #182023;
+    color: #9fb2ba;
+    font-size: 10px;
+  }
+
+  .server-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: #748087;
+    font-size: 10.5px;
+    padding: 0 2px;
+  }
+
+  .online-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 0 3px rgba(133, 211, 160, .1);
+    margin-left: auto;
+  }
+
+  /* Chat column */
+  .chat {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background:
+      radial-gradient(900px 340px at 70% -10%, rgba(142, 203, 240, .045), transparent 60%),
+      var(--bg);
+  }
+
+  .chat-head {
+    height: 68px;
+    padding: 0 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    border-bottom: 1px solid var(--border-soft);
+    flex: none;
+  }
+
+  .chat-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: #eef2f4;
+    letter-spacing: -.1px;
+  }
+
+  .chat-sub {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #758188;
+    font-size: 11px;
+    margin-top: 3px;
+  }
+
+  .chat-sub .sep { color: #3d484d; }
+
+  .head-actions { display: flex; align-items: center; gap: 8px; }
+
+  .agent-pill {
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 11px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: #cbd5d9;
+  }
+
+  .agent-pill .spark { color: var(--accent); }
+  .agent-pill .icon { width: 14px; height: 14px; }
+
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    color: #94a0a6;
+    border: 1px solid transparent;
+  }
+
+  .icon-btn:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
+
+  .stream {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 22px 26px 10px;
+    scrollbar-width: thin;
+    scrollbar-color: #2b3438 transparent;
+  }
+
+  .stream-inner {
+    max-width: 840px;
+    margin: 0 auto;
+  }
+
+  .day-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: #647076;
+    font-size: 10px;
+    letter-spacing: .6px;
+    text-transform: uppercase;
+    margin-bottom: 18px;
+  }
+
+  .day-divider::before, .day-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border-soft);
+  }
+
+  .user-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 20px;
+  }
+
+  .user-bubble {
+    max-width: 72%;
+    background: #182024;
+    border: 1px solid #263136;
+    border-radius: 14px 14px 4px 14px;
+    padding: 11px 14px 12px;
+  }
+
+  .msg-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    font-size: 10px;
+    color: #6b777d;
+    margin-bottom: 5px;
+  }
+
+  .user-bubble p { margin: 0; color: #d9e2e5; font-size: 13px; }
+
+  .assistant {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .assistant-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    margin-top: 1px;
+  }
+
+  .assistant-mark .icon { width: 15px; height: 15px; stroke-width: 2; }
+
+  .assistant-body { min-width: 0; }
+
+  .assistant-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #dfe6e9;
+    margin-bottom: 5px;
+  }
+
+  .assistant-name span { font-size: 10px; font-weight: 400; color: #657177; }
+
+  .assistant p {
+    margin: 0 0 10px;
+    color: #bcc8cd;
+    font-size: 13px;
+  }
+
+  .assistant p strong { color: #e4eaec; font-weight: 600; }
+  code, .mono { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
+
+  .inline-code {
+    font-size: 11.5px;
+    background: #172024;
+    border: 1px solid #232e32;
+    border-radius: 5px;
+    padding: 1px 5px;
+    color: #b9d8e8;
+  }
+
+  .tool-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 11px 12px;
+    margin: 10px 0 12px;
+  }
+
+  .tool-head {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .tool-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: #1c2427;
+    color: #aab8be;
+    display: grid;
+    place-items: center;
+  }
+
+  .tool-icon .icon { width: 14px; height: 14px; }
+
+  .tool-title { font-size: 12px; color: #dbe3e6; font-weight: 500; }
+  .tool-sub { font-size: 10.5px; color: #738087; margin-top: 1px; }
+  .tool-spacer { flex: 1; }
+
+  .tool-status {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--green);
+    font-size: 10.5px;
+  }
+
+  .tool-status .icon { width: 13px; height: 13px; }
+
+  .file-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 10px 0 0 35px;
+  }
+
+  .file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: #101517;
+    border: 1px solid #20282b;
+    color: #8e9ba1;
+    font-size: 10.5px;
+  }
+
+  .file-chip .icon { width: 11px; height: 11px; color: #728087; }
+
+  .diff-summary {
+    margin: 10px 0 0 35px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .diff-bar {
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    background: #1c2427;
+    overflow: hidden;
+  }
+
+  .diff-bar i {
+    display: block;
+    width: 68%;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--green);
+  }
+
+  .plus { color: var(--green); font-size: 10.5px; }
+  .minus { color: var(--red); font-size: 10.5px; margin-left: 5px; }
+
+  .permission {
+    background: #12202a;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius);
+    padding: 13px 14px;
+    margin: 12px 0 4px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, .16);
+  }
+
+  .permission-head {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 9px;
+  }
+
+  .permission-head .tool-icon {
+    background: rgba(142, 203, 240, .12);
+    color: var(--accent);
+  }
+
+  .permission-title { font-size: 12.5px; font-weight: 600; color: #e8f2f7; }
+  .permission-sub { font-size: 10.5px; color: #7f9aac; margin-top: 1px; }
+
+  .command {
+    background: #0b1419;
+    border: 1px solid #21394a;
+    border-radius: 7px;
+    padding: 9px 10px;
+    color: #b9d9ea;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-size: 10.5px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  .command .prompt { color: #56778d; margin-right: 6px; }
+
+  .permission-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 11px;
+  }
+
+  .btn {
+    height: 31px;
+    padding: 0 12px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background .15s, border-color .15s;
+  }
+
+  .btn-primary { background: var(--accent); color: var(--accent-ink); }
+  .btn-primary:hover { background: #a2d8f7; }
+
+  .btn-secondary {
+    background: #17262f;
+    border: 1px solid #2a4557;
+    color: #b9d7e7;
+  }
+
+  .btn-secondary:hover { background: #1c303c; }
+
+  .btn-ghost {
+    background: transparent;
+    color: #8da1ae;
+    border: 1px solid transparent;
+  }
+
+  .btn-ghost:hover { background: rgba(255, 255, 255, .04); color: #c7d6de; }
+
+  .btn kbd { background: transparent; border-color: #34556a; color: #50758d; margin-left: 2px; }
+
+  .permission-spacer { flex: 1; }
+
+  .composer-wrap {
+    flex: none;
+    padding: 8px 26px 16px;
+    background: linear-gradient(to top, var(--bg) 72%, transparent);
+  }
+
+  .composer {
+    max-width: 840px;
+    margin: 0 auto;
+  }
+
+  .composer-box {
+    background: #141a1c;
+    border: 1px solid #283236;
+    border-radius: 14px;
+    padding: 12px 12px 10px 14px;
+    box-shadow: var(--shadow);
+  }
+
+  .composer-box:focus-within { border-color: #3c5d70; }
+
+  .composer-input {
+    min-height: 42px;
+    outline: none;
+    color: #d8e0e3;
+    font-size: 13px;
+    line-height: 1.5;
+    padding: 2px 2px 8px;
+  }
+
+  .composer-input:empty::before {
+    content: attr(data-placeholder);
+    color: #667379;
+  }
+
+  .composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .composer-left, .composer-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .chip {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 8px;
+    background: #181f22;
+    border: 1px solid #252e32;
+    color: #93a0a6;
+    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .chip:hover { background: #1c2427; color: #d4dde0; }
+  .chip .icon { width: 13px; height: 13px; }
+  .chip.accent { color: #c4e2f3; border-color: #2a4557; background: #15242d; }
+
+  .send-hint { color: #5f6b71; font-size: 10px; margin-right: 4px; }
+
+  .send-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    display: grid;
+    place-items: center;
+  }
+
+  .send-btn:hover { background: #a2d8f7; }
+  .send-btn .icon { width: 16px; height: 16px; stroke-width: 2.2; }
+
+  .composer-foot {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 4px 0;
+    color: #626e74;
+    font-size: 10px;
+  }
+
+  .composer-foot .dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+
+  /* Right context panel */
+  .context {
+    background: var(--bg-2);
+    border-left: 1px solid var(--border-soft);
+    padding: 22px 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #2b3438 transparent;
+  }
+
+  .ctx-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .ctx-title { font-size: 15px; font-weight: 600; color: #e4ebed; }
+
+  .count-pill {
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #182023;
+    color: #8b9aa0;
+    font-size: 10px;
+    border: 1px solid #222c30;
+  }
+
+  .file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .file-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 9px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    color: #aebac0;
+    font-size: 11.5px;
+  }
+
+  .file-row:hover { background: #12181a; }
+
+  .file-row.active {
+    background: var(--surface-2);
+    border-color: #293337;
+    color: var(--text);
+  }
+
+  .file-icon {
+    width: 25px;
+    height: 25px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .3px;
+  }
+
+  .file-icon.html { background: #1c2d38; color: var(--accent); border: 1px solid #2b4b5f; }
+  .file-icon.md { background: #1c2427; color: #9eacb2; border: 1px solid #283236; }
+
+  .file-name { flex: 1; font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 10.5px; }
+  .file-stat { font-size: 10px; }
+
+  .diff-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+  }
+
+  .diff-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border-soft);
+    color: #87949a;
+    font-size: 10px;
+  }
+
+  .diff-code {
+    margin: 0;
+    padding: 8px 0;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-size: 9.5px;
+    line-height: 1.65;
+    color: #8e9da4;
+    overflow: hidden;
+  }
+
+  .diff-code .line { padding: 0 11px; white-space: pre; }
+  .diff-code .add { color: #9bd8b1; background: rgba(133, 211, 160, .055); }
+  .diff-code .del { color: #e6a3a3; background: rgba(240, 143, 143, .055); }
+  .diff-code .ctx { color: #66747a; }
+  .diff-code .kw { color: #a7cce3; }
+
+  .ctx-section {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .ctx-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #8c989e;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .ctx-section-head span { color: #5f6b71; font-size: 10px; font-weight: 400; }
+
+  .todo-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 4px 10px;
+  }
+
+  .todo {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 0;
+    font-size: 11px;
+    color: #b9c4c9;
+    border-bottom: 1px solid var(--border-soft);
+  }
+
+  .todo:last-child { border-bottom: 0; }
+
+  .todo .box {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid #364247;
+    margin-top: 1px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: transparent;
+  }
+
+  .todo .box .icon { width: 10px; height: 10px; stroke-width: 2.4; }
+
+  .todo.done { color: #78868c; text-decoration: line-through; }
+  .todo.done .box { background: #1d3428; border-color: #2d5941; color: var(--green); }
+  .todo.active .box { border-color: var(--accent); box-shadow: inset 0 0 0 3px #15242d; }
+  .todo.active { color: #dce4e7; }
+
+  .meta-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 4px 11px;
+  }
+
+  .meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 10.5px;
+  }
+
+  .meta-row:last-child { border-bottom: 0; }
+  .meta-row span { color: #6f7c82; }
+  .meta-row b { color: #b8c4c9; font-weight: 500; }
+
+  .ctx-spacer { flex: 1; }
+
+  .ctx-tip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: #647076;
+    font-size: 10px;
+    line-height: 1.5;
+    padding: 0 2px;
+  }
+
+  .ctx-tip .icon { width: 13px; height: 13px; margin-top: 1px; color: #7d8b91; }
+
+  /* Responsive fallback for smaller preview windows */
+  @media (max-width: 1320px) {
+    .app { grid-template-columns: 70px 252px minmax(0, 1fr); }
+    .context { display: none; }
+  }
+
+  @media (max-width: 980px) {
+    .app { grid-template-columns: 64px minmax(0, 1fr); }
+    .sessions { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.2 16.2 21 21"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3.5 9.5a13 13 0 0 1 17 0"/><path d="M6.5 13a8.5 8.5 0 0 1 11 0"/><path d="M9.5 16.4a4 4 0 0 1 5 0"/><circle cx="12" cy="19.5" r=".8" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-bt" viewBox="0 0 24 24"><path d="M7.5 7.5 16.5 16.5 12 21V3l4.5 4.5L7.5 16.5"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2Z"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/><path d="M4 12h16"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/><path d="M8 10h8"/><path d="M8 13h5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z"/></symbol>
+  <symbol id="i-diff" viewBox="0 0 24 24"><circle cx="7" cy="6" r="2"/><circle cx="17" cy="18" r="2"/><path d="M7 8v4a4 4 0 0 0 4 4h4"/><path d="M12 4h5v5"/><path d="M17 4l-5 5"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 6h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 18H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 6Z"/><path d="m7 10 3 2.5L7 15"/><path d="M12.5 15H17"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6v-17Z"/><path d="M14 3.5v4h4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M15.5 5v14"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.6 4.7L18 9.3l-4.4 1.6L12 15.6l-1.6-4.7L6 9.3l4.4-1.6L12 3Z"/><path d="m18.5 15 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.5 7-5 5 5 5"/><path d="m15.5 7 5 5-5 5"/><path d="m13.5 4-3 16"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4l11-11-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-attach" viewBox="0 0 24 24"><path d="m9 12.5 6.2-6.2a3 3 0 0 1 4.3 4.3l-8.3 8.3a4.5 4.5 0 0 1-6.4-6.4l8-8"/></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5c0 4.4-2.8 7.8-7 9.5C7.8 18.8 5 15.4 5 11V6l7-2.5Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".7" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+
+<div class="topbar">
+  <div class="topbar-left">
+    <button class="ws">1</button>
+    <button class="ws">2</button>
+    <button class="ws active">3</button>
+    <button class="bar-search" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button>
+  </div>
+  <div class="topbar-center">
+    <span class="clock">01:27</span>
+    <span class="date">Sun 27 Dec</span>
+    <svg class="icon sm moon"><use href="#i-moon"/></svg>
+    <span class="notif-badge">1</span>
+  </div>
+  <div class="topbar-right">
+    <span class="stat"><svg class="icon"><use href="#i-bolt"/></svg></span>
+    <span class="stat"><svg class="icon"><use href="#i-gear"/></svg>2% RAM 29%</span>
+    <span class="stat"><svg class="icon"><use href="#i-bt"/></svg></span>
+    <span class="stat"><svg class="icon"><use href="#i-wifi"/></svg>97% AC</span>
+    <span class="stat"><svg class="icon"><use href="#i-sliders"/></svg></span>
+  </div>
+</div>
+
+<div class="app">
+  <!-- Vertical app rail -->
+  <nav class="rail">
+    <div class="brand-tile" aria-label="breadcode"><svg class="icon"><use href="#i-code"/></svg></div>
+    <button class="rail-item active">
+      <svg class="icon"><use href="#i-chat"/></svg>
+      <span>Sessions</span>
+    </button>
+    <button class="rail-item">
+      <svg class="icon"><use href="#i-folder"/></svg>
+      <span>Projects</span>
+    </button>
+    <button class="rail-item">
+      <svg class="icon"><use href="#i-diff"/></svg>
+      <span>Changes</span>
+    </button>
+    <button class="rail-item">
+      <svg class="icon"><use href="#i-terminal"/></svg>
+      <span>Terminal</span>
+    </button>
+    <div class="rail-spacer"></div>
+    <button class="rail-item">
+      <svg class="icon"><use href="#i-gear"/></svg>
+      <span>Settings</span>
+    </button>
+    <div class="rail-avatar">B</div>
+  </nav>
+
+  <!-- Sessions -->
+  <aside class="sessions">
+    <div class="side-head">
+      <div class="wordmark">bread<span>code</span></div>
+      <button class="new-session" aria-label="New session"><svg class="icon"><use href="#i-plus"/></svg></button>
+    </div>
+
+    <div class="search">
+      <svg class="icon"><use href="#i-search"/></svg>
+      <span>Search sessions</span>
+      <kbd>Ctrl K</kbd>
+    </div>
+
+    <div class="side-label">Today</div>
+    <a class="session active" href="#">
+      <div class="session-top">
+        <span class="status-dot"></span>
+        <span class="session-name">Design the breadcode mockup</span>
+        <span class="session-time">now</span>
+      </div>
+      <div class="session-sub">breadcode · main</div>
+    </a>
+    <a class="session" href="#">
+      <div class="session-top">
+        <span class="status-dot"></span>
+        <span class="session-name">Permission prompt states</span>
+        <span class="session-time">21m</span>
+      </div>
+      <div class="session-sub">breadcode · main</div>
+    </a>
+    <a class="session" href="#">
+      <div class="session-top">
+        <span class="status-dot"></span>
+        <span class="session-name">Read OpenCode session API</span>
+        <span class="session-time">1h</span>
+      </div>
+      <div class="session-sub">breadcode · main</div>
+    </a>
+
+    <div class="side-label" style="margin-top: 14px;">Earlier</div>
+    <a class="session" href="#">
+      <div class="session-top">
+        <span class="status-dot"></span>
+        <span class="session-name">Sketch the session sidebar</span>
+        <span class="session-time">Yesterday</span>
+      </div>
+      <div class="session-sub">breadcode · design</div>
+    </a>
+    <a class="session" href="#">
+      <div class="session-top">
+        <span class="status-dot"></span>
+        <span class="session-name">Read Knead theme values</span>
+        <span class="session-time">Tue</span>
+      </div>
+      <div class="session-sub">knead · main</div>
+    </a>
+    <a class="session" href="#">
+      <div class="session-top">
+        <span class="status-dot"></span>
+        <span class="session-name">Notify breadd on finish</span>
+        <span class="session-time">Mon</span>
+      </div>
+      <div class="session-sub">breadcode · main</div>
+    </a>
+
+    <div class="sessions-spacer"></div>
+
+    <div class="side-footer">
+      <div class="project-line">
+        <svg class="icon"><use href="#i-folder"/></svg>
+        <div class="project-meta">
+          <div class="project-name">breadcode</div>
+          <div class="project-path">Bread Ecosystem</div>
+        </div>
+        <span class="branch-tag">main</span>
+      </div>
+      <div class="server-line">
+        <svg class="icon sm"><use href="#i-lock"/></svg>
+        OpenCode server · localhost:4096
+        <span class="online-dot"></span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Conversation -->
+  <section class="chat">
+    <header class="chat-head">
+      <div>
+        <div class="chat-title">Design the breadcode mockup</div>
+        <div class="chat-sub">
+          <span>~/Projects/Bread Ecosystem/breadcode</span>
+          <span class="sep">·</span>
+          <span>main</span>
+          <span class="sep">·</span>
+          <span>3 files changed</span>
+        </div>
+      </div>
+      <div class="head-actions">
+        <button class="agent-pill">
+          <svg class="icon spark"><use href="#i-spark"/></svg>
+          build
+        </button>
+        <button class="icon-btn" aria-label="More"><svg class="icon"><use href="#i-more"/></svg></button>
+        <button class="icon-btn" aria-label="Toggle panel"><svg class="icon"><use href="#i-panel"/></svg></button>
+      </div>
+    </header>
+
+    <div class="stream">
+      <div class="stream-inner">
+        <div class="day-divider">Today</div>
+
+        <div class="user-row">
+          <div class="user-bubble">
+            <div class="msg-meta"><span>You</span><span>01:24</span></div>
+            <p>Give me a breadcode mockup in html following the design of the Knead ported apps.</p>
+          </div>
+        </div>
+
+        <div class="assistant">
+          <div class="assistant-mark"><svg class="icon"><use href="#i-code"/></svg></div>
+          <div class="assistant-body">
+            <div class="assistant-name">breadcode <span>01:24</span></div>
+            <p>I read the design language from bos-settings, breadbin and breadweb, then built a full-window mockup in <span class="inline-code">mockup.html</span>.</p>
+
+            <div class="tool-card">
+              <div class="tool-head">
+                <div class="tool-icon"><svg class="icon"><use href="#i-search"/></svg></div>
+                <div>
+                  <div class="tool-title">Read design references</div>
+                  <div class="tool-sub">3 files · 24.8k tokens</div>
+                </div>
+                <div class="tool-spacer"></div>
+                <div class="tool-status"><svg class="icon"><use href="#i-check"/></svg>done</div>
+              </div>
+              <div class="file-chips">
+                <span class="file-chip"><svg class="icon"><use href="#i-file"/></svg>breadbin/README.md</span>
+                <span class="file-chip"><svg class="icon"><use href="#i-file"/></svg>breadweb/README.md</span>
+                <span class="file-chip"><svg class="icon"><use href="#i-file"/></svg>breadcode/README.md</span>
+              </div>
+            </div>
+
+            <div class="tool-card">
+              <div class="tool-head">
+                <div class="tool-icon"><svg class="icon"><use href="#i-pen"/></svg></div>
+                <div>
+                  <div class="tool-title">Wrote <span class="mono" style="font-size: 11px; color: #c6d3d8;">mockup.html</span></div>
+                  <div class="tool-sub">Single file, no dependencies</div>
+                </div>
+                <div class="tool-spacer"></div>
+                <div class="tool-status"><svg class="icon"><use href="#i-check"/></svg>done</div>
+              </div>
+              <div class="diff-summary">
+                <div class="diff-bar"><i></i></div>
+                <span class="plus">+248</span>
+                <span class="minus">-0</span>
+              </div>
+            </div>
+
+            <p>The layout uses a narrow nav rail, a session list, a calm conversation stream and a changes panel. The palette is the fixed BOS dark base with the wallpaper accent kept for active states.</p>
+
+            <div class="permission">
+              <div class="permission-head">
+                <div class="tool-icon"><svg class="icon"><use href="#i-terminal"/></svg></div>
+                <div>
+                  <div class="permission-title">Run a command?</div>
+                  <div class="permission-sub">Render a screenshot to check the layout</div>
+                </div>
+              </div>
+              <div class="command"><span class="prompt">$</span>chromium --headless --screenshot=mockup.png --window-size=1920,1200 mockup.html</div>
+              <div class="permission-actions">
+                <button class="btn btn-primary">Allow once <kbd>Enter</kbd></button>
+                <button class="btn btn-secondary">Always allow</button>
+                <button class="btn btn-ghost">Deny</button>
+                <div class="permission-spacer"></div>
+                <span style="color: #5f7c8e; font-size: 10px;">Build agent</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="composer-wrap">
+      <div class="composer">
+        <div class="composer-box">
+          <div class="composer-input" contenteditable="true" data-placeholder="Ask breadcode to build, explain or change something..."></div>
+          <div class="composer-bar">
+            <div class="composer-left">
+              <button class="chip" aria-label="Attach"><svg class="icon"><use href="#i-plus"/></svg></button>
+              <button class="chip"><svg class="icon"><use href="#i-file"/></svg>files</button>
+              <button class="chip accent"><svg class="icon"><use href="#i-spark"/></svg>build</button>
+            </div>
+            <div class="composer-right">
+              <span class="send-hint">Enter to send</span>
+              <button class="send-btn" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <div class="composer-foot">
+          <span class="dot"></span>
+          OpenCode server connected
+          <span style="color: #3f4a4f;">·</span>
+          localhost:4096
+          <span style="margin-left: auto; color: #556167;">Knead · workspace 3</span>
+        </div>
+      </div>
+    </footer>
+  </section>
+
+  <!-- Context panel -->
+  <aside class="context">
+    <div class="ctx-head">
+      <div class="ctx-title">Changes</div>
+      <span class="count-pill">3 files</span>
+    </div>
+
+    <div class="file-list">
+      <div class="file-row active">
+        <span class="file-icon html">H</span>
+        <span class="file-name">mockup.html</span>
+        <span class="file-stat"><span class="plus">+248</span></span>
+      </div>
+      <div class="file-row">
+        <span class="file-icon md">M</span>
+        <span class="file-name">README.md</span>
+        <span class="file-stat"><span class="plus">+12</span><span class="minus">-2</span></span>
+      </div>
+      <div class="file-row">
+        <span class="file-icon md">M</span>
+        <span class="file-name">AGENTS.md</span>
+        <span class="file-stat"><span class="plus">+5</span></span>
+      </div>
+    </div>
+
+    <div class="diff-card">
+      <div class="diff-card-head">
+        <span class="mono">mockup.html</span>
+        <span>new file</span>
+      </div>
+      <pre class="diff-code"><span class="line add">+ &lt;div class="app"&gt;</span>
+<span class="line add">+   &lt;nav class="rail"&gt;...&lt;/nav&gt;</span>
+<span class="line add">+   &lt;aside class="sessions"&gt;...&lt;/aside&gt;</span>
+<span class="line add">+   &lt;main class="chat"&gt;</span>
+<span class="line add">+     &lt;div class="permission"&gt;</span>
+<span class="line add">+       <span class="kw">&lt;button&gt;Allow once&lt;/button&gt;</span></span>
+<span class="line add">+     &lt;/div&gt;</span>
+<span class="line add">+   &lt;/main&gt;</span>
+<span class="line add">+ &lt;/div&gt;</span></pre>
+    </div>
+
+    <div class="ctx-section">
+      <div class="ctx-section-head">Todos <span>2 of 4</span></div>
+      <div class="todo-card">
+        <div class="todo done">
+          <span class="box"><svg class="icon"><use href="#i-check"/></svg></span>
+          <span>Match the Knead shell bar</span>
+        </div>
+        <div class="todo done">
+          <span class="box"><svg class="icon"><use href="#i-check"/></svg></span>
+          <span>Session list and conversation stream</span>
+        </div>
+        <div class="todo active">
+          <span class="box"></span>
+          <span>Show a permission prompt in progress</span>
+        </div>
+        <div class="todo">
+          <span class="box"></span>
+          <span>Check the layout at 1920x1200</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="ctx-section">
+      <div class="ctx-section-head">Session</div>
+      <div class="meta-card">
+        <div class="meta-row"><span>Agent</span><b>build</b></div>
+        <div class="meta-row"><span>Model</span><b>default</b></div>
+        <div class="meta-row"><span>Branch</span><b class="mono" style="font-size: 10px;">main</b></div>
+        <div class="meta-row"><span>Tokens</span><b>18.4k</b></div>
+      </div>
+    </div>
+
+    <div class="ctx-spacer"></div>
+
+    <div class="ctx-tip">
+      <svg class="icon"><use href="#i-shield"/></svg>
+      <span>Permissions come from OpenCode. breadcode shows each command or edit before it runs and never answers for you.</span>
+    </div>
+  </aside>
+</div>
+
+<script>
+  // Lightweight mockup interactions: switch active session, rail item and changed file.
+  document.querySelectorAll(".session").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      document.querySelectorAll(".session").forEach((s) => s.classList.remove("active"));
+      el.classList.add("active");
+      const title = el.querySelector(".session-name")?.textContent ?? "";
+      document.querySelector(".chat-title").textContent = title;
+    });
+  });
+  document.querySelectorAll(".rail-item").forEach((el) => {
+    el.addEventListener("click", () => {
+      document.querySelectorAll(".rail-item").forEach((i) => i.classList.remove("active"));
+      el.classList.add("active");
+    });
+  });
+  document.querySelectorAll(".file-row").forEach((el) => {
+    el.addEventListener("click", () => {
+      document.querySelectorAll(".file-row").forEach((f) => f.classList.remove("active"));
+      el.classList.add("active");
+    });
+  });
+</script>
+</body>
+</html>
