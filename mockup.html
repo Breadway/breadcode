@@ -8,6 +8,7 @@
   :root {
     --bg: #0b0e0f;
     --bg-2: #0e1213;
+    --bg-3: #101516;
     --surface: #14191b;
     --surface-2: #181e20;
     --surface-3: #1c2326;
@@ -21,19 +22,19 @@
     --accent-line: #2c5a76;
     --accent-ink: #071319;
     --green: #85d3a0;
+    --green-soft: #1d3428;
     --red: #f08f8f;
+    --red-soft: #3a1f20;
     --yellow: #e7c47f;
+    --yellow-soft: #3b3020;
     --radius: 12px;
     --radius-sm: 9px;
-    --shadow: 0 12px 32px rgba(0, 0, 0, .28);
+    --shadow: 0 12px 32px rgba(0, 0, 0, .32);
+    --mono: "JetBrains Mono", "DejaVu Sans Mono", "Noto Sans Mono", monospace;
   }
 
   * { box-sizing: border-box; }
-
-  html, body {
-    height: 100%;
-    margin: 0;
-  }
+  html, body { height: 100%; margin: 0; }
 
   body {
     background: var(--bg);
@@ -44,6 +45,10 @@
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
+
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { border: 0; background: none; padding: 0; cursor: pointer; }
+  a { color: var(--accent); }
 
   .icon {
     width: 18px;
@@ -56,209 +61,45 @@
     stroke-linejoin: round;
     flex: none;
   }
-
   .icon.sm { width: 15px; height: 15px; }
-  .icon.lg { width: 21px; height: 21px; }
+  .icon.xs { width: 13px; height: 13px; }
 
-  button {
-    font: inherit;
-    color: inherit;
-    border: 0;
-    background: none;
-    padding: 0;
-    cursor: pointer;
-  }
+  ::selection { background: rgba(142, 203, 240, .25); }
 
-  /* Knead top bar */
-  .topbar {
-    height: 46px;
-    background: #0d1011;
-    border-bottom: 1px solid #161c1e;
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    padding: 0 18px;
-    user-select: none;
-  }
-
-  .topbar-left, .topbar-right {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .topbar-right { justify-content: flex-end; gap: 16px; }
-
-  .ws {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
-    color: var(--muted);
-    font-size: 12px;
-    display: grid;
-    place-items: center;
-  }
-
-  .ws:hover { background: var(--surface-2); color: var(--text); }
-
-  .ws.active {
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 700;
-  }
-
-  .bar-search {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    display: grid;
-    place-items: center;
-    color: var(--text);
-    margin-left: 6px;
-  }
-
-  .bar-search:hover { background: var(--surface-2); }
-
-  .topbar-center {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: var(--text);
-  }
-
-  .clock { font-weight: 600; letter-spacing: .2px; }
-  .date { color: #b9c3c8; }
-  .moon { color: var(--text); margin-left: 4px; }
-  .notif-badge {
-    width: 17px;
-    height: 17px;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-size: 10px;
-    font-weight: 700;
-    display: grid;
-    place-items: center;
-  }
-
-  .stat {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: #bdc7cb;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-
-  .stat .icon { width: 15px; height: 15px; color: #aeb8bd; }
+  /* Scrollbars */
+  * { scrollbar-width: thin; scrollbar-color: #2b3438 transparent; }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-thumb { background: #2b3438; border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+  *::-webkit-scrollbar-track { background: transparent; }
 
   /* App shell */
   .app {
-    height: calc(100vh - 46px);
+    height: 100vh;
     display: grid;
-    grid-template-columns: 76px 292px minmax(0, 1fr) 336px;
+    grid-template-rows: 48px minmax(0, 1fr);
     min-height: 0;
   }
 
-  /* Left rail */
-  .rail {
-    background: #0c1011;
-    border-right: 1px solid var(--border-soft);
-    padding: 18px 8px 14px;
-    display: flex;
-    flex-direction: column;
+  .appbar {
+    background: #0d1112;
+    border-bottom: 1px solid #171e20;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 6px;
+    gap: 12px;
+    padding: 0 12px 0 14px;
+    user-select: none;
+    min-width: 0;
   }
 
-  .brand-tile {
-    width: 40px;
-    height: 40px;
-    margin-bottom: 12px;
-    border-radius: 12px;
-    background: var(--accent);
-    color: var(--accent-ink);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 6px 18px rgba(142, 203, 240, .12);
-    display: grid;
-    place-items: center;
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
     flex: none;
   }
 
-  .brand-tile .icon { width: 20px; height: 20px; stroke-width: 2.2; }
-
-  .rail-item {
-    width: 62px;
-    min-height: 58px;
-    border-radius: 12px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    color: #9aa5aa;
-    font-size: 10px;
-    letter-spacing: .1px;
-    transition: background .15s, color .15s;
-  }
-
-  .rail-item .icon { width: 20px; height: 20px; }
-
-  .rail-item:hover {
-    background: #141a1c;
-    color: var(--text);
-  }
-
-  .rail-item.active {
-    background: #1a2124;
-    color: var(--text);
-    box-shadow: inset 0 0 0 1px #242d31;
-  }
-
-  .rail-item.active .icon { color: var(--accent); }
-
-  .rail-spacer { flex: 1; }
-
-  .rail-avatar {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: var(--accent-soft);
-    border: 1px solid var(--accent-line);
-    color: var(--accent);
-    display: grid;
-    place-items: center;
-    font-size: 13px;
-    font-weight: 700;
-  }
-
-  /* Sessions sidebar */
-  .sessions {
-    background: var(--bg-2);
-    border-right: 1px solid var(--border-soft);
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    padding: 22px 14px 16px;
-  }
-
-  .side-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 16px;
-    padding: 0 2px;
-  }
-
-  .wordmark {
-    font-size: 21px;
-    font-weight: 700;
-    letter-spacing: -.3px;
-  }
-
-  .wordmark span { color: var(--accent); }
-
-  .new-session {
+  .brand-tile {
     width: 30px;
     height: 30px;
     border-radius: 9px;
@@ -266,27 +107,126 @@
     color: var(--accent-ink);
     display: grid;
     place-items: center;
-    box-shadow: 0 6px 18px rgba(142, 203, 240, .16);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 4px 14px rgba(142,203,240,.12);
   }
+  .brand-tile .icon { width: 16px; height: 16px; stroke-width: 2.2; }
 
-  .new-session:hover { background: #a2d8f7; }
-  .new-session .icon { stroke-width: 2.2; width: 16px; height: 16px; }
+  .wordmark { font-size: 17px; font-weight: 700; letter-spacing: -.3px; }
+  .wordmark span { color: var(--accent); }
 
-  .search {
-    height: 38px;
+  .tabs {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 10px;
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    color: var(--muted);
-    margin-bottom: 18px;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+    height: 100%;
   }
 
-  .search .icon { width: 15px; height: 15px; color: #7f8c91; }
-  .search span { flex: 1; font-size: 12px; }
+  .tab {
+    height: 32px;
+    min-width: 86px;
+    max-width: 186px;
+    flex: 0 1 auto;
+    padding: 0 6px 0 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #8e9ba1;
+    background: transparent;
+    transition: background .15s, color .15s, border-color .15s;
+    min-width: 0;
+  }
+  .tab:hover { background: #13191b; color: #cbd5d9; }
+  .tab.active {
+    background: #1a2225;
+    border-color: #2a3539;
+    color: #eff3f4;
+  }
+  .tab .status-dot { flex: none; }
+  .tab-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
+    text-align: left;
+  }
+  .tab-close {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    display: grid;
+    place-items: center;
+    color: #68757b;
+    flex: none;
+    opacity: 0;
+  }
+  .tab:hover .tab-close, .tab.active .tab-close { opacity: 1; }
+  .tab-close:hover { background: #293236; color: #d5dee1; }
+  .tab-close .icon { width: 11px; height: 11px; stroke-width: 2; }
+
+  .tab-add {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: #7c898f;
+    flex: none;
+  }
+  .tab-add:hover { background: #161d1f; color: var(--text); }
+
+  .appbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+
+  .tb-btn {
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 1px solid #212a2d;
+    background: #121719;
+    color: #96a3a9;
+    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tb-btn:hover { background: #171e20; color: #d6dfe2; }
+  .tb-btn kbd { margin-left: 1px; }
+
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: #8f9ca2;
+    border: 1px solid transparent;
+  }
+  .icon-btn:hover { background: #151b1d; border-color: #222b2e; color: var(--text); }
+  .icon-btn.active { background: #1a2225; border-color: #2a3539; color: var(--accent); }
+
+  .avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    margin-left: 2px;
+  }
 
   kbd {
     font: 10px "Varela Round", sans-serif;
@@ -295,42 +235,7 @@
     border: 1px solid #293236;
     border-radius: 5px;
     padding: 2px 5px;
-  }
-
-  .side-label {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    color: #6e7a80;
-    font-size: 10px;
-    letter-spacing: .9px;
-    text-transform: uppercase;
-    padding: 0 4px;
-    margin: 8px 0 8px;
-  }
-
-  .session {
-    display: block;
-    padding: 10px 11px;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    margin-bottom: 4px;
-    color: var(--text);
-    text-decoration: none;
-  }
-
-  .session:hover { background: #12181a; }
-
-  .session.active {
-    background: var(--surface-2);
-    border-color: #273034;
-    box-shadow: inset 3px 0 0 var(--accent);
-  }
-
-  .session-top {
-    display: flex;
-    align-items: center;
-    gap: 7px;
+    white-space: nowrap;
   }
 
   .status-dot {
@@ -340,79 +245,204 @@
     background: #465257;
     flex: none;
   }
+  .status-dot.accent { background: var(--accent); box-shadow: 0 0 0 3px rgba(142,203,240,.12); }
+  .status-dot.green { background: var(--green); box-shadow: 0 0 0 3px rgba(133,211,160,.1); }
+  .status-dot.yellow { background: var(--yellow); }
+  .status-dot.red { background: var(--red); }
+  .status-dot.pulse { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 
-  .session.active .status-dot {
-    background: var(--accent);
-    box-shadow: 0 0 0 3px rgba(142, 203, 240, .12);
+  /* Main layout */
+  .workspace {
+    display: grid;
+    grid-template-columns: 64px 280px minmax(0, 1fr) 344px;
+    min-height: 0;
+    min-width: 0;
+  }
+  .workspace.side-hidden { grid-template-columns: 64px minmax(0, 1fr) 344px; }
+  .workspace.side-hidden .side { display: none; }
+  .workspace.ctx-hidden { grid-template-columns: 64px 280px minmax(0, 1fr); }
+  .workspace.ctx-hidden .context { display: none; }
+  .workspace.side-hidden.ctx-hidden { grid-template-columns: 64px minmax(0, 1fr); }
+
+  /* Rail */
+  .rail {
+    background: #0c1011;
+    border-right: 1px solid var(--border-soft);
+    padding: 14px 5px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
   }
 
+  .rail-item {
+    width: 54px;
+    min-height: 52px;
+    border-radius: 11px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    color: #9aa5aa;
+    font-size: 9.5px;
+    transition: background .15s, color .15s;
+  }
+  .rail-item .icon { width: 19px; height: 19px; }
+  .rail-item:hover { background: #141a1c; color: var(--text); }
+  .rail-item.active { background: #1a2124; color: var(--text); box-shadow: inset 0 0 0 1px #242d31; }
+  .rail-item.active .icon { color: var(--accent); }
+  .rail-spacer { flex: 1; }
+
+  /* Sessions sidebar */
+  .side {
+    background: var(--bg-2);
+    border-right: 1px solid var(--border-soft);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 16px 12px 14px;
+  }
+
+  .side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    padding: 0 2px;
+  }
+  .side-title { font-size: 15px; font-weight: 600; color: #e3eaec; }
+  .side-title span { color: #647076; font-size: 11px; font-weight: 400; margin-left: 5px; }
+
+  .new-session {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    display: grid;
+    place-items: center;
+  }
+  .new-session:hover { background: #a2d8f7; }
+  .new-session .icon { width: 15px; height: 15px; stroke-width: 2.2; }
+
+  .search {
+    height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 9px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+  .search:focus-within { border-color: #3c5d70; }
+  .search .icon { width: 14px; height: 14px; color: #7f8c91; }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    font-size: 11.5px;
+    color: #d7e0e3;
+  }
+  .search input::placeholder { color: #69767c; }
+
+  .side-scroll { flex: 1; min-height: 0; overflow: auto; padding-right: 2px; }
+
+  .side-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #6e7a80;
+    font-size: 9.5px;
+    letter-spacing: .9px;
+    text-transform: uppercase;
+    padding: 0 4px;
+    margin: 10px 0 7px;
+  }
+  .side-label:first-child { margin-top: 2px; }
+
+  .session {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 8px 9px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    margin-bottom: 3px;
+    color: var(--text);
+    position: relative;
+  }
+  .session:hover { background: #12181a; }
+  .session.active {
+    background: var(--surface-2);
+    border-color: #273034;
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .session-top { display: flex; align-items: center; gap: 7px; }
   .session-name {
     flex: 1;
-    font-size: 12.5px;
+    min-width: 0;
+    font-size: 12px;
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: #d7dfe2;
+    color: #ced7da;
   }
-
   .session.active .session-name { color: var(--text); }
-  .session-time { color: #657177; font-size: 10px; }
-  .session-sub { color: #6e7a80; font-size: 10.5px; margin-top: 3px; padding-left: 13px; }
-
-  .sessions-spacer { flex: 1; }
-
-  .side-footer {
-    margin-top: 14px;
-    padding-top: 14px;
-    border-top: 1px solid var(--border-soft);
+  .session-time { color: #657177; font-size: 9.5px; flex: none; }
+  .session-sub {
+    color: #6e7a80;
+    font-size: 10px;
+    margin-top: 3px;
+    padding-left: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
+  .session.empty-result { color: #748188; font-size: 11px; padding: 10px; }
 
+  .side-footer { margin-top: 10px; padding-top: 11px; border-top: 1px solid var(--border-soft); flex: none; }
   .project-line {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 9px 10px;
-    border-radius: 10px;
+    padding: 8px 9px;
+    border-radius: 9px;
     background: var(--surface);
     border: 1px solid var(--border-soft);
-    margin-bottom: 10px;
+    margin-bottom: 8px;
   }
-
-  .project-line .icon { color: var(--accent); width: 16px; height: 16px; }
-
+  .project-line .icon { color: var(--accent); width: 15px; height: 15px; }
   .project-meta { min-width: 0; flex: 1; }
-  .project-name { font-size: 12px; color: #dbe2e5; }
-  .project-path { font-size: 10px; color: #6d797f; }
-
+  .project-name { font-size: 11.5px; color: #dbe2e5; }
+  .project-path { font-size: 9.5px; color: #6d797f; }
   .branch-tag {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px 7px;
+    padding: 2px 6px;
     border-radius: 999px;
     background: #182023;
     color: #9fb2ba;
-    font-size: 10px;
+    font-size: 9.5px;
   }
-
   .server-line {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     color: #748087;
-    font-size: 10.5px;
+    font-size: 10px;
     padding: 0 2px;
   }
-
-  .online-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--green);
-    box-shadow: 0 0 0 3px rgba(133, 211, 160, .1);
-    margin-left: auto;
-  }
+  .server-line .icon { width: 12px; height: 12px; }
+  .online-dot { margin-left: auto; }
 
   /* Chat column */
   .chat {
@@ -421,138 +451,119 @@
     display: flex;
     flex-direction: column;
     background:
-      radial-gradient(900px 340px at 70% -10%, rgba(142, 203, 240, .045), transparent 60%),
+      radial-gradient(900px 340px at 70% -10%, rgba(142, 203, 240, .04), transparent 60%),
       var(--bg);
   }
 
   .chat-head {
-    height: 68px;
-    padding: 0 26px;
+    min-height: 58px;
+    padding: 10px 22px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 18px;
+    gap: 14px;
     border-bottom: 1px solid var(--border-soft);
     flex: none;
   }
 
+  .chat-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .chat-title {
-    font-size: 16px;
+    font-size: 14px;
     font-weight: 600;
     color: #eef2f4;
     letter-spacing: -.1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-
+  .chat-id { color: #536067; font-size: 9.5px; font-family: var(--mono); }
   .chat-sub {
     display: flex;
     align-items: center;
-    gap: 8px;
-    color: #758188;
-    font-size: 11px;
-    margin-top: 3px;
-  }
-
-  .chat-sub .sep { color: #3d484d; }
-
-  .head-actions { display: flex; align-items: center; gap: 8px; }
-
-  .agent-pill {
-    height: 32px;
-    display: flex;
-    align-items: center;
     gap: 7px;
-    padding: 0 11px;
-    border-radius: 999px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    font-size: 11.5px;
-    color: #cbd5d9;
+    color: #758188;
+    font-size: 10.5px;
+    margin-top: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-
-  .agent-pill .spark { color: var(--accent); }
-  .agent-pill .icon { width: 14px; height: 14px; }
-
-  .icon-btn {
-    width: 32px;
-    height: 32px;
-    border-radius: 9px;
-    display: grid;
-    place-items: center;
-    color: #94a0a6;
+  .chat-sub .sep { color: #3d484d; }
+  .head-actions { display: flex; align-items: center; gap: 5px; flex: none; }
+  .head-btn {
+    height: 29px;
+    padding: 0 9px;
+    border-radius: 8px;
     border: 1px solid transparent;
+    background: transparent;
+    color: #94a0a6;
+    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
-
-  .icon-btn:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
+  .head-btn:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
+  .head-btn .icon { width: 14px; height: 14px; }
 
   .stream {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 22px 26px 10px;
-    scrollbar-width: thin;
-    scrollbar-color: #2b3438 transparent;
+    padding: 18px 22px 10px;
   }
+  .stream-inner { max-width: 850px; margin: 0 auto; }
 
-  .stream-inner {
-    max-width: 840px;
-    margin: 0 auto;
+  .empty-state {
+    border: 1px dashed #253034;
+    border-radius: var(--radius);
+    padding: 28px 24px;
+    text-align: center;
+    color: #738187;
+    margin-top: 30px;
   }
-
-  .day-divider {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    color: #647076;
-    font-size: 10px;
-    letter-spacing: .6px;
-    text-transform: uppercase;
-    margin-bottom: 18px;
+  .empty-state .brand-tile { margin: 0 auto 12px; }
+  .empty-state h2 { font-size: 17px; color: #d7e0e3; margin: 0 0 6px; font-weight: 600; }
+  .empty-state p { font-size: 12px; margin: 0 auto 14px; max-width: 460px; }
+  .quick-prompts { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; }
+  .quick-prompt {
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid #243034;
+    background: var(--surface);
+    color: #aebbc0;
+    font-size: 11px;
   }
+  .quick-prompt:hover { background: #1a2326; color: #e4ebee; border-color: #304349; }
 
-  .day-divider::before, .day-divider::after {
-    content: "";
-    flex: 1;
-    height: 1px;
-    background: var(--border-soft);
-  }
-
-  .user-row {
-    display: flex;
-    justify-content: flex-end;
-    margin-bottom: 20px;
-  }
-
+  .user-row { display: flex; justify-content: flex-end; margin: 2px 0 18px; }
   .user-bubble {
-    max-width: 72%;
+    max-width: 74%;
     background: #182024;
     border: 1px solid #263136;
     border-radius: 14px 14px 4px 14px;
-    padding: 11px 14px 12px;
+    padding: 10px 13px 11px;
   }
-
   .msg-meta {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    font-size: 10px;
+    font-size: 9.5px;
     color: #6b777d;
-    margin-bottom: 5px;
+    margin-bottom: 4px;
   }
-
-  .user-bubble p { margin: 0; color: #d9e2e5; font-size: 13px; }
+  .user-bubble p { margin: 0; color: #d9e2e5; font-size: 12.5px; white-space: pre-wrap; }
 
   .assistant {
     display: grid;
-    grid-template-columns: 30px minmax(0, 1fr);
-    gap: 12px;
-    margin-bottom: 16px;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 11px;
+    margin-bottom: 14px;
   }
-
   .assistant-mark {
-    width: 30px;
-    height: 30px;
-    border-radius: 9px;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
     background: var(--accent-soft);
     border: 1px solid var(--accent-line);
     color: var(--accent);
@@ -560,508 +571,678 @@
     place-items: center;
     margin-top: 1px;
   }
-
-  .assistant-mark .icon { width: 15px; height: 15px; stroke-width: 2; }
-
+  .assistant-mark .icon { width: 14px; height: 14px; stroke-width: 2; }
   .assistant-body { min-width: 0; }
 
   .assistant-name {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
     color: #dfe6e9;
     margin-bottom: 5px;
   }
+  .assistant-name span { font-size: 9.5px; font-weight: 400; color: #657177; }
 
-  .assistant-name span { font-size: 10px; font-weight: 400; color: #657177; }
-
-  .assistant p {
-    margin: 0 0 10px;
-    color: #bcc8cd;
-    font-size: 13px;
+  .thought {
+    border-radius: 8px;
   }
-
-  .assistant p strong { color: #e4eaec; font-weight: 600; }
-  code, .mono { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
-
-  .inline-code {
-    font-size: 11.5px;
-    background: #172024;
-    border: 1px solid #232e32;
-    border-radius: 5px;
-    padding: 1px 5px;
-    color: #b9d8e8;
+  .thought summary {
+    list-style: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #8b989e;
+    font-size: 11px;
+    padding: 4px 2px;
+    user-select: none;
+  }
+  .thought summary::-webkit-details-marker { display: none; }
+  .thought summary .chev { transition: transform .15s; display: inline-flex; }
+  .thought[open] summary .chev { transform: rotate(90deg); }
+  .thought summary .spark { color: var(--accent); width: 12px; height: 12px; }
+  .thought summary em { font-style: normal; color: #657177; }
+  .thought-body {
+    margin: 4px 0 8px;
+    padding: 9px 11px;
+    border-left: 2px solid #26343a;
+    background: #101517;
+    border-radius: 0 8px 8px 0;
+    color: #89969c;
+    font-size: 11px;
+    white-space: pre-wrap;
+    line-height: 1.55;
   }
 
   .tool-card {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 11px 12px;
-    margin: 10px 0 12px;
+    margin: 8px 0 11px;
+    overflow: hidden;
   }
 
   .tool-head {
+    min-height: 42px;
+    padding: 8px 10px;
     display: flex;
     align-items: center;
     gap: 9px;
+    cursor: pointer;
   }
+  .tool-head:hover { background: #171e20; }
 
   .tool-icon {
-    width: 26px;
-    height: 26px;
+    width: 25px;
+    height: 25px;
     border-radius: 7px;
     background: #1c2427;
     color: #aab8be;
     display: grid;
     place-items: center;
+    flex: none;
   }
-
-  .tool-icon .icon { width: 14px; height: 14px; }
-
-  .tool-title { font-size: 12px; color: #dbe3e6; font-weight: 500; }
-  .tool-sub { font-size: 10.5px; color: #738087; margin-top: 1px; }
-  .tool-spacer { flex: 1; }
-
-  .tool-status {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--green);
-    font-size: 10.5px;
-  }
-
-  .tool-status .icon { width: 13px; height: 13px; }
-
-  .file-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 10px 0 0 35px;
-  }
-
-  .file-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 8px;
-    border-radius: 6px;
-    background: #101517;
-    border: 1px solid #20282b;
-    color: #8e9ba1;
-    font-size: 10.5px;
-  }
-
-  .file-chip .icon { width: 11px; height: 11px; color: #728087; }
-
-  .diff-summary {
-    margin: 10px 0 0 35px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .diff-bar {
-    flex: 1;
-    height: 5px;
-    border-radius: 999px;
-    background: #1c2427;
+  .tool-icon .icon { width: 13px; height: 13px; }
+  .tool-main { min-width: 0; flex: 1; }
+  .tool-title { font-size: 11.5px; color: #dbe3e6; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tool-sub {
+    font-size: 10px;
+    color: #738087;
+    margin-top: 1px;
+    font-family: var(--mono);
+    white-space: nowrap;
     overflow: hidden;
+    text-overflow: ellipsis;
   }
+  .tool-status { display: flex; align-items: center; gap: 4px; color: var(--green); font-size: 10px; flex: none; }
+  .tool-status .icon { width: 12px; height: 12px; }
+  .tool-status.running { color: var(--accent); }
+  .tool-status.awaiting { color: var(--yellow); }
+  .tool-status.denied { color: var(--red); }
+  .tool-time { color: #637076; font-size: 9.5px; flex: none; }
+  .tool-chev { color: #647177; display: grid; place-items: center; transition: transform .15s; flex: none; }
+  .tool-card.expanded .tool-chev { transform: rotate(90deg); }
 
-  .diff-bar i {
-    display: block;
-    width: 68%;
-    height: 100%;
-    border-radius: inherit;
-    background: var(--green);
-  }
-
-  .plus { color: var(--green); font-size: 10.5px; }
-  .minus { color: var(--red); font-size: 10.5px; margin-left: 5px; }
-
-  .permission {
-    background: #12202a;
-    border: 1px solid var(--accent-line);
-    border-radius: var(--radius);
-    padding: 13px 14px;
-    margin: 12px 0 4px;
-    box-shadow: 0 10px 26px rgba(0, 0, 0, .16);
-  }
-
-  .permission-head {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    margin-bottom: 9px;
-  }
-
-  .permission-head .tool-icon {
-    background: rgba(142, 203, 240, .12);
-    color: var(--accent);
-  }
-
-  .permission-title { font-size: 12.5px; font-weight: 600; color: #e8f2f7; }
-  .permission-sub { font-size: 10.5px; color: #7f9aac; margin-top: 1px; }
+  .tool-details { display: none; border-top: 1px solid var(--border-soft); padding: 9px 10px 10px; }
+  .tool-card.expanded .tool-details { display: block; }
 
   .command {
-    background: #0b1419;
-    border: 1px solid #21394a;
+    background: #0c1418;
+    border: 1px solid #1f303a;
     border-radius: 7px;
-    padding: 9px 10px;
+    padding: 8px 9px;
     color: #b9d9ea;
-    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-family: var(--mono);
     font-size: 10.5px;
     overflow-x: auto;
-    white-space: nowrap;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.55;
   }
-
   .command .prompt { color: #56778d; margin-right: 6px; }
 
-  .permission-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 11px;
+  .tool-output {
+    margin: 8px 0 0;
+    padding: 9px 10px;
+    background: #0f1416;
+    border: 1px solid #1d2629;
+    border-radius: 7px;
+    color: #92a0a6;
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 280px;
+    overflow: auto;
   }
 
+  .tool-summary {
+    margin: 7px 0 0;
+    color: #7f8d93;
+    font-size: 10.5px;
+  }
+
+  .permission {
+    margin: 8px 0 0;
+    padding: 10px;
+    border-radius: 9px;
+    background: #12202a;
+    border: 1px solid var(--accent-line);
+  }
+  .permission-title { font-size: 11.5px; font-weight: 600; color: #e8f2f7; display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+  .permission-title .icon { width: 14px; height: 14px; color: var(--accent); }
+  .permission-actions { display: flex; align-items: center; gap: 7px; margin-top: 9px; flex-wrap: wrap; }
+
   .btn {
-    height: 31px;
-    padding: 0 12px;
+    height: 28px;
+    padding: 0 10px;
     border-radius: 8px;
-    font-size: 11.5px;
+    font-size: 10.5px;
     font-weight: 600;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     transition: background .15s, border-color .15s;
   }
-
   .btn-primary { background: var(--accent); color: var(--accent-ink); }
   .btn-primary:hover { background: #a2d8f7; }
-
-  .btn-secondary {
-    background: #17262f;
-    border: 1px solid #2a4557;
-    color: #b9d7e7;
-  }
-
+  .btn-secondary { background: #17262f; border: 1px solid #2a4557; color: #b9d7e7; }
   .btn-secondary:hover { background: #1c303c; }
+  .btn-ghost { background: transparent; color: #8da1ae; border: 1px solid transparent; }
+  .btn-ghost:hover { background: rgba(255,255,255,.04); color: #c7d6de; }
+  .btn kbd { background: transparent; border-color: #34556a; color: #50758d; }
 
-  .btn-ghost {
-    background: transparent;
-    color: #8da1ae;
-    border: 1px solid transparent;
+  .md { color: #bcc8cd; font-size: 12.5px; }
+  .md p { margin: 0 0 9px; }
+  .md p:last-child { margin-bottom: 0; }
+  .md strong { color: #e4eaec; font-weight: 600; }
+  .md ul { margin: 3px 0 9px; padding-left: 18px; }
+  .md li { margin: 2px 0; }
+  .md pre {
+    background: #0f1416;
+    border: 1px solid #1e282b;
+    border-radius: 8px;
+    padding: 9px 10px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    line-height: 1.55;
+    color: #b8d7e8;
+    margin: 7px 0;
   }
+  .md code {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    background: #172024;
+    border: 1px solid #232e32;
+    border-radius: 5px;
+    padding: 1px 4px;
+    color: #b9d8e8;
+  }
+  .md pre code { background: transparent; border: 0; padding: 0; color: inherit; }
 
-  .btn-ghost:hover { background: rgba(255, 255, 255, .04); color: #c7d6de; }
+  .assistant-footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 8px;
+    color: #66747a;
+    font-size: 10px;
+  }
+  .assistant-footer b { color: #8fa2ab; font-weight: 500; }
+  .assistant-footer .sep { color: #3e494e; }
 
-  .btn kbd { background: transparent; border-color: #34556a; color: #50758d; margin-left: 2px; }
+  .earlier-toggle {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 0 14px 39px;
+    padding: 6px 9px;
+    border-radius: 8px;
+    border: 1px solid #20292c;
+    background: #101517;
+    color: #849197;
+    font-size: 10.5px;
+  }
+  .earlier-toggle:hover { background: #141b1d; color: #cbd5d9; }
+  .earlier-steps.hidden { display: none; }
 
-  .permission-spacer { flex: 1; }
+  .preview-card {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: var(--radius-sm);
+    padding: 11px 12px;
+    color: #97a4aa;
+    font-size: 11.5px;
+    margin-top: 4px;
+  }
+  .preview-card b { color: #d4dee1; font-weight: 500; }
+  .preview-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+  .meta-chip {
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: #101517;
+    border: 1px solid #20292c;
+    color: #87949a;
+    font-size: 10px;
+  }
 
   .composer-wrap {
     flex: none;
-    padding: 8px 26px 16px;
-    background: linear-gradient(to top, var(--bg) 72%, transparent);
+    padding: 8px 22px 0;
+    background: linear-gradient(to top, var(--bg) 82%, transparent);
   }
-
-  .composer {
-    max-width: 840px;
-    margin: 0 auto;
-  }
-
+  .composer { max-width: 850px; margin: 0 auto; }
   .composer-box {
     background: #141a1c;
     border: 1px solid #283236;
     border-radius: 14px;
-    padding: 12px 12px 10px 14px;
+    padding: 10px 11px 8px 13px;
     box-shadow: var(--shadow);
   }
-
   .composer-box:focus-within { border-color: #3c5d70; }
+  .composer-box.dragging { border-color: var(--accent); background: #162129; }
 
-  .composer-input {
-    min-height: 42px;
-    outline: none;
-    color: #d8e0e3;
-    font-size: 13px;
-    line-height: 1.5;
-    padding: 2px 2px 8px;
-  }
-
-  .composer-input:empty::before {
-    content: attr(data-placeholder);
-    color: #667379;
-  }
-
-  .composer-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .composer-left, .composer-right {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .chip {
-    height: 28px;
-    padding: 0 9px;
-    border-radius: 8px;
-    background: #181f22;
-    border: 1px solid #252e32;
-    color: #93a0a6;
-    font-size: 10.5px;
+  .attachments { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+  .attachment {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    font-size: 10px;
+    color: #a9bcc5;
+    background: #17232b;
+    border: 1px solid #263c4a;
+    border-radius: 7px;
+    padding: 3px 6px;
   }
+  .attachment .icon { width: 11px; height: 11px; }
+  .attachment button { color: #7b919e; display: grid; place-items: center; }
+  .attachment button:hover { color: var(--red); }
 
+  textarea#prompt {
+    width: 100%;
+    min-height: 40px;
+    max-height: 170px;
+    resize: none;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: #d8e0e3;
+    font-size: 12.5px;
+    line-height: 1.5;
+    padding: 2px 2px 7px;
+    display: block;
+  }
+  textarea#prompt::placeholder { color: #667379; }
+
+  .composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .composer-left, .composer-right { display: flex; align-items: center; gap: 5px; position: relative; }
+
+  .chip {
+    height: 27px;
+    padding: 0 8px;
+    border-radius: 7px;
+    background: #181f22;
+    border: 1px solid #252e32;
+    color: #93a0a6;
+    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
   .chip:hover { background: #1c2427; color: #d4dde0; }
-  .chip .icon { width: 13px; height: 13px; }
+  .chip .icon { width: 12px; height: 12px; }
   .chip.accent { color: #c4e2f3; border-color: #2a4557; background: #15242d; }
+  .chip.warn { color: #e7c47f; border-color: #4a3c22; background: #1e1a12; }
 
-  .send-hint { color: #5f6b71; font-size: 10px; margin-right: 4px; }
-
+  .send-hint { color: #5f6b71; font-size: 9.5px; margin-right: 3px; }
   .send-btn {
-    width: 32px;
-    height: 32px;
-    border-radius: 9px;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
     background: var(--accent);
     color: var(--accent-ink);
     display: grid;
     place-items: center;
   }
-
   .send-btn:hover { background: #a2d8f7; }
-  .send-btn .icon { width: 16px; height: 16px; stroke-width: 2.2; }
+  .send-btn .icon { width: 15px; height: 15px; stroke-width: 2.2; }
+  .send-btn.stop { background: var(--red); color: #200808; }
 
-  .composer-foot {
+  .composer-status {
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 8px 4px 0;
-    color: #626e74;
-    font-size: 10px;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 4px 8px;
+    color: #647077;
+    font-size: 9.5px;
+    white-space: nowrap;
+    overflow: hidden;
   }
+  .composer-status .left, .composer-status .right { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .composer-status b { color: #93a4ac; font-weight: 500; }
+  .composer-status .sep { color: #3d484d; }
+  .composer-status .commands-btn { color: #8e9da4; }
+  .composer-status .commands-btn:hover { color: var(--accent); }
 
-  .composer-foot .dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--green);
+  /* Context menus */
+  .menu-wrap { position: relative; display: inline-flex; }
+  .menu {
+    position: absolute;
+    bottom: 34px;
+    left: 0;
+    min-width: 220px;
+    background: #151c1f;
+    border: 1px solid #2c383c;
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 5px;
+    z-index: 30;
   }
+  .menu.right { left: auto; right: 0; }
+  .menu[hidden] { display: none; }
+  .menu-label { padding: 5px 8px 4px; color: #637076; font-size: 9.5px; letter-spacing: .6px; text-transform: uppercase; }
+  .menu-item {
+    width: 100%;
+    padding: 7px 8px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    font-size: 11px;
+    color: #c6d0d4;
+  }
+  .menu-item:hover, .menu-item.selected { background: #1e292d; color: #f0f4f5; }
+  .menu-item .check { margin-left: auto; color: var(--accent); display: inline-flex; }
+  .menu-item small { display: block; color: #6f7d83; font-size: 9.5px; }
+  .menu-item .menu-main { min-width: 0; flex: 1; }
 
   /* Right context panel */
   .context {
     background: var(--bg-2);
     border-left: 1px solid var(--border-soft);
-    padding: 22px 16px 18px;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .ins-tabs {
+    height: 46px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border-soft);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .ins-tab {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    color: #849197;
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ins-tab:hover { background: #141a1c; color: #d5dee1; }
+  .ins-tab.active { background: #1a2225; border: 1px solid #2a3539; color: #eef3f4; }
+  .ins-tab .count {
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: #223034;
+    color: #9db2bb;
+    font-size: 9px;
+  }
+
+  .ins-body {
+    flex: 1;
     min-height: 0;
     overflow: auto;
-    scrollbar-width: thin;
-    scrollbar-color: #2b3438 transparent;
-  }
-
-  .ctx-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .ctx-title { font-size: 15px; font-weight: 600; color: #e4ebed; }
-
-  .count-pill {
-    padding: 3px 8px;
-    border-radius: 999px;
-    background: #182023;
-    color: #8b9aa0;
-    font-size: 10px;
-    border: 1px solid #222c30;
-  }
-
-  .file-list {
+    padding: 16px 14px 16px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 15px;
   }
+  .ins-body[hidden] { display: none; }
 
-  .file-row {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 8px 9px;
-    border-radius: 9px;
-    border: 1px solid transparent;
-    color: #aebac0;
-    font-size: 11.5px;
-  }
-
-  .file-row:hover { background: #12181a; }
-
-  .file-row.active {
-    background: var(--surface-2);
-    border-color: #293337;
-    color: var(--text);
-  }
-
-  .file-icon {
-    width: 25px;
-    height: 25px;
-    border-radius: 7px;
-    display: grid;
-    place-items: center;
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: .3px;
-  }
-
-  .file-icon.html { background: #1c2d38; color: var(--accent); border: 1px solid #2b4b5f; }
-  .file-icon.md { background: #1c2427; color: #9eacb2; border: 1px solid #283236; }
-
-  .file-name { flex: 1; font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 10.5px; }
-  .file-stat { font-size: 10px; }
-
-  .diff-card {
+  .ctx-card {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    overflow: hidden;
+    padding: 11px 11px 10px;
   }
+  .ctx-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .ctx-label { color: #c9d4d8; font-size: 11.5px; font-weight: 600; }
+  .ctx-label span { color: #66747a; font-size: 9.5px; font-weight: 400; margin-left: 4px; }
 
-  .diff-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 9px 11px;
-    border-bottom: 1px solid var(--border-soft);
-    color: #87949a;
-    font-size: 10px;
-  }
+  .context-number { font-size: 19px; font-weight: 700; letter-spacing: -.4px; color: #eef3f5; line-height: 1.2; }
+  .context-number small { font-size: 11px; font-weight: 400; color: #78868c; margin-left: 4px; }
+  .context-sub { display: flex; justify-content: space-between; color: #748187; font-size: 10px; margin-top: 3px; }
+  .meter { height: 5px; border-radius: 999px; background: #1c2427; overflow: hidden; margin-top: 9px; }
+  .meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .3s; }
+  .context-usage-row { display: flex; align-items: center; justify-content: space-between; color: #748187; font-size: 10px; margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
 
-  .diff-code {
-    margin: 0;
-    padding: 8px 0;
-    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
-    font-size: 9.5px;
-    line-height: 1.65;
-    color: #8e9da4;
-    overflow: hidden;
-  }
-
-  .diff-code .line { padding: 0 11px; white-space: pre; }
-  .diff-code .add { color: #9bd8b1; background: rgba(133, 211, 160, .055); }
-  .diff-code .del { color: #e6a3a3; background: rgba(240, 143, 143, .055); }
-  .diff-code .ctx { color: #66747a; }
-  .diff-code .kw { color: #a7cce3; }
-
-  .ctx-section {
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-  }
-
-  .ctx-section-head {
+  .section-title {
     display: flex;
     align-items: center;
     justify-content: space-between;
     color: #8c989e;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
+    margin-bottom: 7px;
+    padding: 0 2px;
   }
+  .section-title span { color: #5f6b71; font-size: 9.5px; font-weight: 400; }
 
-  .ctx-section-head span { color: #5f6b71; font-size: 10px; font-weight: 400; }
-
-  .todo-card {
+  .list-card {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 4px 10px;
+    padding: 3px 10px;
   }
-
-  .todo {
+  .mcp-row {
     display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 8px 0;
-    font-size: 11px;
-    color: #b9c4c9;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 0;
     border-bottom: 1px solid var(--border-soft);
+    font-size: 10.5px;
+    color: #b3c0c5;
   }
+  .mcp-row:last-child { border-bottom: 0; }
+  .mcp-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mcp-row .state { font-size: 9.5px; color: #6c7a80; flex: none; }
+  .mcp-row .state.ok { color: #7d9b88; }
+  .mcp-row .state.signin { color: #b79c68; }
 
-  .todo:last-child { border-bottom: 0; }
-
-  .todo .box {
-    width: 14px;
-    height: 14px;
-    border-radius: 4px;
-    border: 1px solid #364247;
-    margin-top: 1px;
-    display: grid;
-    place-items: center;
-    flex: none;
-    color: transparent;
+  details.usage-group { border-bottom: 1px solid var(--border-soft); padding: 7px 0; }
+  details.usage-group:last-child { border-bottom: 0; }
+  details.usage-group summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #d0dadd;
+    font-size: 11px;
+    font-weight: 500;
   }
+  details.usage-group summary::-webkit-details-marker { display: none; }
+  details.usage-group summary .chev { color: #748187; display: inline-flex; transition: transform .15s; }
+  details.usage-group[open] summary .chev { transform: rotate(90deg); }
+  .usage-body { padding: 5px 0 3px 14px; }
+  .cooling { color: #8a7a61; font-size: 9.5px; margin: 2px 0 7px; line-height: 1.4; }
+  .usage-window { margin: 6px 0 9px; }
+  .usage-window-head { display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; color: #829097; margin-bottom: 4px; }
+  .usage-window-head b { font-weight: 500; }
+  .usage-window-head .left-pct.ok { color: var(--green); }
+  .usage-window-head .left-pct.low { color: var(--red); }
+  .usage-bar { height: 4px; border-radius: 999px; background: #1c2427; overflow: hidden; }
+  .usage-bar i { display: block; height: 100%; border-radius: inherit; background: var(--green); }
+  .usage-bar i.low { background: var(--red); }
+  .usage-reset { color: #647077; font-size: 9px; margin-top: 4px; line-height: 1.4; }
 
-  .todo .box .icon { width: 10px; height: 10px; stroke-width: 2.4; }
-
-  .todo.done { color: #78868c; text-decoration: line-through; }
-  .todo.done .box { background: #1d3428; border-color: #2d5941; color: var(--green); }
-  .todo.active .box { border-color: var(--accent); box-shadow: inset 0 0 0 3px #15242d; }
-  .todo.active { color: #dce4e7; }
-
-  .meta-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: 4px 11px;
-  }
-
+  .meta-rows { display: flex; flex-direction: column; }
   .meta-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 0;
+    gap: 10px;
+    padding: 6px 0;
     border-bottom: 1px solid var(--border-soft);
-    font-size: 10.5px;
+    font-size: 10px;
   }
-
   .meta-row:last-child { border-bottom: 0; }
   .meta-row span { color: #6f7c82; }
-  .meta-row b { color: #b8c4c9; font-weight: 500; }
+  .meta-row b { color: #b8c4c9; font-weight: 500; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
 
-  .ctx-spacer { flex: 1; }
+  .file-list { display: flex; flex-direction: column; gap: 4px; }
+  .file-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    color: #aebac0;
+    font-size: 10.5px;
+    text-align: left;
+    width: 100%;
+  }
+  .file-row:hover { background: #12181a; }
+  .file-row.active { background: var(--surface-2); border-color: #293337; color: var(--text); }
+  .file-icon {
+    width: 23px; height: 23px; border-radius: 6px; display: grid; place-items: center;
+    font-size: 8.5px; font-weight: 700; letter-spacing: .3px; flex: none;
+  }
+  .file-icon.html { background: #1c2d38; color: var(--accent); border: 1px solid #2b4b5f; }
+  .file-icon.md { background: #1c2427; color: #9eacb2; border: 1px solid #283236; }
+  .file-name { flex: 1; min-width: 0; font-family: var(--mono); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plus { color: var(--green); font-size: 9.5px; }
+  .minus { color: var(--red); font-size: 9.5px; margin-left: 4px; }
 
-  .ctx-tip {
+  .diff-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+  .diff-card-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); color: #87949a; font-size: 9.5px; }
+  .diff-code { margin: 0; padding: 7px 0; font-family: var(--mono); font-size: 9px; line-height: 1.65; color: #8e9da4; overflow: hidden; }
+  .diff-code .line { padding: 0 10px; white-space: pre; display: block; }
+  .diff-code .add { color: #9bd8b1; background: rgba(133,211,160,.055); }
+  .diff-code .kw { color: #a7cce3; }
+
+  .todo-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 9px; }
+  .todo {
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    color: #647076;
-    font-size: 10px;
-    line-height: 1.5;
-    padding: 0 2px;
+    padding: 7px 0;
+    font-size: 10.5px;
+    color: #b9c4c9;
+    border-bottom: 1px solid var(--border-soft);
+    text-align: left;
+    width: 100%;
   }
+  .todo:last-child { border-bottom: 0; }
+  .todo .box { width: 14px; height: 14px; border-radius: 4px; border: 1px solid #364247; margin-top: 1px; display: grid; place-items: center; flex: none; color: transparent; }
+  .todo .box .icon { width: 10px; height: 10px; stroke-width: 2.4; }
+  .todo.done { color: #78868c; text-decoration: line-through; }
+  .todo.done .box { background: var(--green-soft); border-color: #2d5941; color: var(--green); }
+  .todo.active .box { border-color: var(--accent); box-shadow: inset 0 0 0 3px #15242d; }
+  .todo.active { color: #dce4e7; }
 
+  .ctx-tip { display: flex; align-items: flex-start; gap: 7px; color: #647076; font-size: 9.5px; line-height: 1.5; padding: 0 2px; margin-top: auto; }
   .ctx-tip .icon { width: 13px; height: 13px; margin-top: 1px; color: #7d8b91; }
 
-  /* Responsive fallback for smaller preview windows */
-  @media (max-width: 1320px) {
-    .app { grid-template-columns: 70px 252px minmax(0, 1fr); }
-    .context { display: none; }
+  /* Overlays, palette and settings */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(5, 8, 9, .62);
+    backdrop-filter: blur(2px);
+    z-index: 100;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 10vh;
   }
+  .overlay[hidden] { display: none; }
 
-  @media (max-width: 980px) {
-    .app { grid-template-columns: 64px minmax(0, 1fr); }
-    .sessions { display: none; }
+  .palette {
+    width: min(640px, calc(100vw - 32px));
+    background: #141b1d;
+    border: 1px solid #2d3a3e;
+    border-radius: 14px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55);
+    overflow: hidden;
+  }
+  .palette-input {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 12px 14px;
+    border-bottom: 1px solid #222c2f;
+    color: #8b999f;
+  }
+  .palette-input input { flex: 1; border: 0; outline: none; background: transparent; color: #e5ecee; font-size: 13px; }
+  .palette-input input::placeholder { color: #657278; }
+  .palette-list { max-height: 410px; overflow: auto; padding: 6px; }
+  .palette-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 9px;
+    border-radius: 8px;
+    text-align: left;
+    color: #c7d2d6;
+    font-size: 11.5px;
+  }
+  .palette-item:hover, .palette-item.selected { background: #1e292d; color: #f1f5f6; }
+  .palette-item .p-icon { width: 24px; height: 24px; border-radius: 6px; background: #1b2427; color: #93a6ae; display: grid; place-items: center; flex: none; }
+  .palette-item .p-icon .icon { width: 13px; height: 13px; }
+  .palette-item .p-label { flex: 1; min-width: 0; }
+  .palette-item .p-label small { display: block; color: #6d7b81; font-size: 9.5px; margin-top: 1px; }
+  .palette-empty { padding: 18px; text-align: center; color: #6c7a80; font-size: 11px; }
+  .palette-foot { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-top: 1px solid #222c2f; color: #647076; font-size: 9.5px; }
+
+  .settings-modal {
+    width: min(470px, calc(100vw - 32px));
+    background: #141b1d;
+    border: 1px solid #2d3a3e;
+    border-radius: 14px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55);
+    overflow: hidden;
+  }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 13px 15px; border-bottom: 1px solid #222c2f; }
+  .modal-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: #eaf0f2; }
+  .modal-body { padding: 12px 15px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 6px 0; font-size: 11px; color: #bcc8cc; }
+  .setting-row small { display: block; color: #6d7b81; font-size: 9.5px; margin-top: 2px; }
+  .setting-row input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+  .setting-row select { background: #101517; border: 1px solid #293438; border-radius: 7px; color: #cdd8db; padding: 5px 8px; font-size: 10.5px; outline: none; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 7px; padding: 0 15px 14px; }
+
+  /* Toasts */
+  .toasts {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    z-index: 200;
+    pointer-events: none;
+  }
+  .toast {
+    background: #182124;
+    border: 1px solid #2d3b40;
+    color: #d4dee1;
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-size: 11px;
+    box-shadow: 0 12px 30px rgba(0,0,0,.4);
+    animation: toast-in .18s ease-out;
+  }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+  @media (max-width: 1440px) {
+    .workspace { grid-template-columns: 60px 252px minmax(0, 1fr) 316px; }
+  }
+  @media (max-width: 1220px) {
+    .workspace { grid-template-columns: 60px 250px minmax(0, 1fr); }
+    .context { display: none; }
+    .workspace.ctx-hidden { grid-template-columns: 60px 250px minmax(0, 1fr); }
+  }
+  @media (max-width: 900px) {
+    .workspace { grid-template-columns: 54px minmax(0, 1fr); }
+    .side { display: none; }
   }
 </style>
 </head>
@@ -1069,13 +1250,11 @@
 
 <svg style="display:none" aria-hidden="true">
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16.2 16.2 21 21"/></symbol>
-  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3.5 9.5a13 13 0 0 1 17 0"/><path d="M6.5 13a8.5 8.5 0 0 1 11 0"/><path d="M9.5 16.4a4 4 0 0 1 5 0"/><circle cx="12" cy="19.5" r=".8" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-bt" viewBox="0 0 24 24"><path d="M7.5 7.5 16.5 16.5 12 21V3l4.5 4.5L7.5 16.5"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2Z"/></symbol>
-  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/><path d="M4 12h16"/><circle cx="12" cy="12" r="2"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/><path d="M8 10h8"/><path d="M8 13h5"/></symbol>
-  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-9.5Z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z"/></symbol>
   <symbol id="i-diff" viewBox="0 0 24 24"><circle cx="7" cy="6" r="2"/><circle cx="17" cy="18" r="2"/><path d="M7 8v4a4 4 0 0 0 4 4h4"/><path d="M12 4h5v5"/><path d="M17 4l-5 5"/></symbol>
   <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 6h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 18H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 6Z"/><path d="m7 10 3 2.5L7 15"/><path d="M12.5 15H17"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
@@ -1084,380 +1263,1518 @@
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M15.5 5v14"/></symbol>
+  <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8.5 5v14"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.6 4.7L18 9.3l-4.4 1.6L12 15.6l-1.6-4.7L6 9.3l4.4-1.6L12 3Z"/><path d="m18.5 15 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.5 7-5 5 5 5"/><path d="m15.5 7 5 5-5 5"/><path d="m13.5 4-3 16"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4l11-11-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></symbol>
   <symbol id="i-attach" viewBox="0 0 24 24"><path d="m9 12.5 6.2-6.2a3 3 0 0 1 4.3 4.3l-8.3 8.3a4.5 4.5 0 0 1-6.4-6.4l8-8"/></symbol>
   <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5c0 4.4-2.8 7.8-7 9.5C7.8 18.8 5 15.4 5 11V6l7-2.5Z"/><path d="m9 12 2 2 4-4"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".7" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 6V5a2 2 0 1 0-2 2h2Zm0 0v12m0 0v1a2 2 0 1 1-2-2h2Zm6-12V5a2 2 0 1 1 2 2h-2Zm0 0v12m0 0v1a2 2 0 1 0 2-2h-2Z"/><rect x="9" y="8" width="6" height="8" rx="1"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2.5-7 5 14L17 12h4"/></symbol>
+  <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M14 4c3 0 6 3 6 6-2.5 2.5-5.5 4.5-9 6l-3-3c1.5-3.5 3.5-6.5 6-9Z"/><path d="M8 13 5 14l-2 3 4 1 1 4 3-2 1-3"/><circle cx="15" cy="9" r="1.3"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m4 15 8-8 5 5-7 7H7l-3-4Z"/><path d="m12 7 4-4 5 5-4 4"/><path d="M10 21h10"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="m8 11 8-4"/><path d="m8 13 8 4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
 </svg>
 
-<div class="topbar">
-  <div class="topbar-left">
-    <button class="ws">1</button>
-    <button class="ws">2</button>
-    <button class="ws active">3</button>
-    <button class="bar-search" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button>
-  </div>
-  <div class="topbar-center">
-    <span class="clock">01:27</span>
-    <span class="date">Sun 27 Dec</span>
-    <svg class="icon sm moon"><use href="#i-moon"/></svg>
-    <span class="notif-badge">1</span>
-  </div>
-  <div class="topbar-right">
-    <span class="stat"><svg class="icon"><use href="#i-bolt"/></svg></span>
-    <span class="stat"><svg class="icon"><use href="#i-gear"/></svg>2% RAM 29%</span>
-    <span class="stat"><svg class="icon"><use href="#i-bt"/></svg></span>
-    <span class="stat"><svg class="icon"><use href="#i-wifi"/></svg>97% AC</span>
-    <span class="stat"><svg class="icon"><use href="#i-sliders"/></svg></span>
-  </div>
-</div>
-
 <div class="app">
-  <!-- Vertical app rail -->
-  <nav class="rail">
-    <div class="brand-tile" aria-label="breadcode"><svg class="icon"><use href="#i-code"/></svg></div>
-    <button class="rail-item active">
-      <svg class="icon"><use href="#i-chat"/></svg>
-      <span>Sessions</span>
-    </button>
-    <button class="rail-item">
-      <svg class="icon"><use href="#i-folder"/></svg>
-      <span>Projects</span>
-    </button>
-    <button class="rail-item">
-      <svg class="icon"><use href="#i-diff"/></svg>
-      <span>Changes</span>
-    </button>
-    <button class="rail-item">
-      <svg class="icon"><use href="#i-terminal"/></svg>
-      <span>Terminal</span>
-    </button>
-    <div class="rail-spacer"></div>
-    <button class="rail-item">
-      <svg class="icon"><use href="#i-gear"/></svg>
-      <span>Settings</span>
-    </button>
-    <div class="rail-avatar">B</div>
-  </nav>
-
-  <!-- Sessions -->
-  <aside class="sessions">
-    <div class="side-head">
+  <!-- App bar: breadcode tabs and actions, no shell bar -->
+  <header class="appbar">
+    <div class="brand">
+      <div class="brand-tile"><svg class="icon"><use href="#i-code"/></svg></div>
       <div class="wordmark">bread<span>code</span></div>
-      <button class="new-session" aria-label="New session"><svg class="icon"><use href="#i-plus"/></svg></button>
     </div>
-
-    <div class="search">
-      <svg class="icon"><use href="#i-search"/></svg>
-      <span>Search sessions</span>
-      <kbd>Ctrl K</kbd>
+    <div class="tabs" id="tabs" role="tablist" aria-label="Open sessions"></div>
+    <div class="appbar-actions">
+      <button class="tb-btn" id="openPalette" title="Command palette">
+        <svg class="icon xs"><use href="#i-command"/></svg>
+        Commands <kbd>Ctrl+P</kbd>
+      </button>
+      <button class="icon-btn" id="toggleSideBtn" title="Toggle sidebar (Ctrl+B)">
+        <svg class="icon"><use href="#i-panel-left"/></svg>
+      </button>
+      <button class="icon-btn active" id="toggleContextBtn" title="Toggle inspector">
+        <svg class="icon"><use href="#i-panel"/></svg>
+      </button>
+      <div class="avatar" title="Breadway">B</div>
     </div>
+  </header>
 
-    <div class="side-label">Today</div>
-    <a class="session active" href="#">
-      <div class="session-top">
-        <span class="status-dot"></span>
-        <span class="session-name">Design the breadcode mockup</span>
-        <span class="session-time">now</span>
-      </div>
-      <div class="session-sub">breadcode · main</div>
-    </a>
-    <a class="session" href="#">
-      <div class="session-top">
-        <span class="status-dot"></span>
-        <span class="session-name">Permission prompt states</span>
-        <span class="session-time">21m</span>
-      </div>
-      <div class="session-sub">breadcode · main</div>
-    </a>
-    <a class="session" href="#">
-      <div class="session-top">
-        <span class="status-dot"></span>
-        <span class="session-name">Read OpenCode session API</span>
-        <span class="session-time">1h</span>
-      </div>
-      <div class="session-sub">breadcode · main</div>
-    </a>
+  <div class="workspace" id="workspace">
+    <!-- Rail -->
+    <nav class="rail">
+      <button class="rail-item active" data-rail="sessions" title="Sessions">
+        <svg class="icon"><use href="#i-chat"/></svg>
+        <span>Sessions</span>
+      </button>
+      <button class="rail-item" data-rail="changes" title="Changes">
+        <svg class="icon"><use href="#i-diff"/></svg>
+        <span>Changes</span>
+      </button>
+      <button class="rail-item" data-rail="context" title="Context and limits">
+        <svg class="icon"><use href="#i-activity"/></svg>
+        <span>Context</span>
+      </button>
+      <button class="rail-item" data-rail="commands" title="Command palette">
+        <svg class="icon"><use href="#i-terminal"/></svg>
+        <span>Commands</span>
+      </button>
+      <div class="rail-spacer"></div>
+      <button class="rail-item" data-rail="settings" title="Settings">
+        <svg class="icon"><use href="#i-gear"/></svg>
+        <span>Settings</span>
+      </button>
+    </nav>
 
-    <div class="side-label" style="margin-top: 14px;">Earlier</div>
-    <a class="session" href="#">
-      <div class="session-top">
-        <span class="status-dot"></span>
-        <span class="session-name">Sketch the session sidebar</span>
-        <span class="session-time">Yesterday</span>
-      </div>
-      <div class="session-sub">breadcode · design</div>
-    </a>
-    <a class="session" href="#">
-      <div class="session-top">
-        <span class="status-dot"></span>
-        <span class="session-name">Read Knead theme values</span>
-        <span class="session-time">Tue</span>
-      </div>
-      <div class="session-sub">knead · main</div>
-    </a>
-    <a class="session" href="#">
-      <div class="session-top">
-        <span class="status-dot"></span>
-        <span class="session-name">Notify breadd on finish</span>
-        <span class="session-time">Mon</span>
-      </div>
-      <div class="session-sub">breadcode · main</div>
-    </a>
-
-    <div class="sessions-spacer"></div>
-
-    <div class="side-footer">
-      <div class="project-line">
-        <svg class="icon"><use href="#i-folder"/></svg>
-        <div class="project-meta">
-          <div class="project-name">breadcode</div>
-          <div class="project-path">Bread Ecosystem</div>
-        </div>
-        <span class="branch-tag">main</span>
-      </div>
-      <div class="server-line">
-        <svg class="icon sm"><use href="#i-lock"/></svg>
-        OpenCode server · localhost:4096
-        <span class="online-dot"></span>
-      </div>
-    </div>
-  </aside>
-
-  <!-- Conversation -->
-  <section class="chat">
-    <header class="chat-head">
-      <div>
-        <div class="chat-title">Design the breadcode mockup</div>
-        <div class="chat-sub">
-          <span>~/Projects/Bread Ecosystem/breadcode</span>
-          <span class="sep">·</span>
-          <span>main</span>
-          <span class="sep">·</span>
-          <span>3 files changed</span>
-        </div>
-      </div>
-      <div class="head-actions">
-        <button class="agent-pill">
-          <svg class="icon spark"><use href="#i-spark"/></svg>
-          build
+    <!-- Sessions sidebar -->
+    <aside class="side" id="side">
+      <div class="side-head">
+        <div class="side-title">Sessions <span id="sessionCount"></span></div>
+        <button class="new-session" id="newSessionBtn" title="New session (Ctrl+N)">
+          <svg class="icon"><use href="#i-plus"/></svg>
         </button>
-        <button class="icon-btn" aria-label="More"><svg class="icon"><use href="#i-more"/></svg></button>
-        <button class="icon-btn" aria-label="Toggle panel"><svg class="icon"><use href="#i-panel"/></svg></button>
       </div>
-    </header>
+      <div class="search">
+        <svg class="icon"><use href="#i-search"/></svg>
+        <input id="sessionSearch" type="text" placeholder="Search sessions" autocomplete="off">
+        <kbd>Ctrl K</kbd>
+      </div>
+      <div class="side-scroll" id="sessionList"></div>
+      <div class="side-footer">
+        <div class="project-line">
+          <svg class="icon"><use href="#i-folder"/></svg>
+          <div class="project-meta">
+            <div class="project-name">breadcode</div>
+            <div class="project-path">Bread Ecosystem</div>
+          </div>
+          <span class="branch-tag">main</span>
+        </div>
+        <div class="server-line">
+          <svg class="icon sm"><use href="#i-lock"/></svg>
+          OpenCode server · localhost:4096
+          <span class="online-dot status-dot green"></span>
+        </div>
+      </div>
+    </aside>
 
-    <div class="stream">
-      <div class="stream-inner">
-        <div class="day-divider">Today</div>
+    <!-- Conversation -->
+    <section class="chat">
+      <header class="chat-head">
+        <div style="min-width: 0;">
+          <div class="chat-title-row">
+            <span class="status-dot accent" id="chatDot"></span>
+            <span class="chat-title" id="chatTitle">Loading</span>
+            <span class="chat-id" id="chatId"></span>
+          </div>
+          <div class="chat-sub">
+            <span id="chatPath">~/Projects/Bread Ecosystem/breadcode</span>
+            <span class="sep">·</span>
+            <span>main</span>
+            <span class="sep">·</span>
+            <span id="chatFiles">3 files changed</span>
+          </div>
+        </div>
+        <div class="head-actions">
+          <button class="head-btn" id="copySessionBtn" title="Copy session ID">
+            <svg class="icon"><use href="#i-copy"/></svg> Copy ID
+          </button>
+          <button class="head-btn" id="exportSessionBtn" title="Export session JSON">
+            <svg class="icon"><use href="#i-download"/></svg> Export
+          </button>
+          <button class="head-btn" id="headChangesBtn" title="Show changes">
+            <svg class="icon"><use href="#i-diff"/></svg> Changes
+          </button>
+        </div>
+      </header>
 
-        <div class="user-row">
-          <div class="user-bubble">
-            <div class="msg-meta"><span>You</span><span>01:24</span></div>
-            <p>Give me a breadcode mockup in html following the design of the Knead ported apps.</p>
+      <div class="stream" id="stream">
+        <div class="stream-inner" id="streamInner"></div>
+      </div>
+
+      <footer class="composer-wrap">
+        <div class="composer" id="composer">
+          <div class="composer-box" id="composerBox">
+            <div class="attachments" id="attachments"></div>
+            <textarea id="prompt" rows="1" placeholder="Ask breadcode to build, explain or change something..."></textarea>
+            <div class="composer-bar">
+              <div class="composer-left">
+                <input type="file" id="fileInput" multiple hidden>
+                <button class="chip" id="attachBtn" title="Attach files">
+                  <svg class="icon"><use href="#i-attach"/></svg>
+                </button>
+                <button class="chip" id="filesBtn" title="Mention files">
+                  <svg class="icon"><use href="#i-file"/></svg> files
+                </button>
+                <div class="menu-wrap">
+                  <button class="chip accent" id="agentChip" title="Switch agent">
+                    <svg class="icon"><use href="#i-spark"/></svg>
+                    <span id="agentLabel">build</span>
+                    <svg class="icon xs"><use href="#i-chevron"/></svg>
+                  </button>
+                  <div class="menu" id="agentMenu" hidden>
+                    <div class="menu-label">Agent</div>
+                    <button class="menu-item" data-agent="build">
+                      <span class="menu-main">build<small>Edit files and run commands</small></span>
+                      <span class="check" data-check-agent="build"></span>
+                    </button>
+                    <button class="menu-item" data-agent="plan">
+                      <span class="menu-main">plan<small>Read, reason and plan changes</small></span>
+                      <span class="check" data-check-agent="plan"></span>
+                    </button>
+                  </div>
+                </div>
+                <div class="menu-wrap">
+                  <button class="chip" id="modelChip" title="Switch model">
+                    <span id="modelLabel">DeepSeek V4.1 Flash 1214</span>
+                    <svg class="icon xs"><use href="#i-chevron"/></svg>
+                  </button>
+                  <div class="menu" id="modelMenu" hidden></div>
+                </div>
+                <div class="menu-wrap">
+                  <button class="chip" id="permChip" title="Permission mode: click to change">
+                    <svg class="icon"><use href="#i-shield"/></svg>
+                    <span id="permLabel">ask</span>
+                  </button>
+                </div>
+              </div>
+              <div class="composer-right">
+                <span class="send-hint">Enter to send</span>
+                <button class="send-btn" id="sendBtn" title="Send">
+                  <svg class="icon"><use href="#i-arrow-up"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="composer-status">
+            <div class="left">
+              <span id="statusAgent">Build</span>
+              <span class="sep">·</span>
+              <span id="statusModel">DeepSeek V4.1 Flash 1214</span>
+              <span class="sep">·</span>
+              <span id="statusProvider">OpenCode Go</span>
+            </div>
+            <div class="right">
+              <span id="statusContext">121.9K (12%)</span>
+              <span class="sep">·</span>
+              <button class="commands-btn" id="statusCommands">Ctrl+P commands</button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Inspector -->
+    <aside class="context" id="context">
+      <div class="ins-tabs">
+        <button class="ins-tab active" data-ins="session">Session</button>
+        <button class="ins-tab" data-ins="changes">Changes <span class="count" id="changesCount">3</span></button>
+      </div>
+
+      <div class="ins-body" id="insSession">
+        <div class="ctx-card">
+          <div class="ctx-head">
+            <div class="ctx-label">Context <span id="ctxPctLabel">12% used</span></div>
+            <button class="icon-btn" id="compactBtn" title="Compact context" style="width: 24px; height: 24px;">
+              <svg class="icon xs"><use href="#i-eraser"/></svg>
+            </button>
+          </div>
+          <div class="context-number"><span id="ctxTokens">121,891</span> <small>tokens</small></div>
+          <div class="context-sub"><span id="ctxWindow">1,000,000 window</span><span id="ctxPct">12% used</span></div>
+          <div class="meter"><i id="ctxBar" style="width: 12%"></i></div>
+          <div class="context-usage-row">
+            <span>Input 128.7K · Output 25.7K</span>
+            <span>cache 97%</span>
           </div>
         </div>
 
-        <div class="assistant">
-          <div class="assistant-mark"><svg class="icon"><use href="#i-code"/></svg></div>
-          <div class="assistant-body">
-            <div class="assistant-name">breadcode <span>01:24</span></div>
-            <p>I read the design language from bos-settings, breadbin and breadweb, then built a full-window mockup in <span class="inline-code">mockup.html</span>.</p>
+        <div>
+          <div class="section-title">MCP <span id="mcpCount"></span></div>
+          <div class="list-card" id="mcpList"></div>
+        </div>
 
-            <div class="tool-card">
-              <div class="tool-head">
-                <div class="tool-icon"><svg class="icon"><use href="#i-search"/></svg></div>
-                <div>
-                  <div class="tool-title">Read design references</div>
-                  <div class="tool-sub">3 files · 24.8k tokens</div>
-                </div>
-                <div class="tool-spacer"></div>
-                <div class="tool-status"><svg class="icon"><use href="#i-check"/></svg>done</div>
-              </div>
-              <div class="file-chips">
-                <span class="file-chip"><svg class="icon"><use href="#i-file"/></svg>breadbin/README.md</span>
-                <span class="file-chip"><svg class="icon"><use href="#i-file"/></svg>breadweb/README.md</span>
-                <span class="file-chip"><svg class="icon"><use href="#i-file"/></svg>breadcode/README.md</span>
-              </div>
-            </div>
+        <div>
+          <div class="section-title">Usage limits <span>remaining</span></div>
+          <div class="list-card" id="usageList"></div>
+        </div>
 
-            <div class="tool-card">
-              <div class="tool-head">
-                <div class="tool-icon"><svg class="icon"><use href="#i-pen"/></svg></div>
-                <div>
-                  <div class="tool-title">Wrote <span class="mono" style="font-size: 11px; color: #c6d3d8;">mockup.html</span></div>
-                  <div class="tool-sub">Single file, no dependencies</div>
-                </div>
-                <div class="tool-spacer"></div>
-                <div class="tool-status"><svg class="icon"><use href="#i-check"/></svg>done</div>
-              </div>
-              <div class="diff-summary">
-                <div class="diff-bar"><i></i></div>
-                <span class="plus">+248</span>
-                <span class="minus">-0</span>
-              </div>
-            </div>
-
-            <p>The layout uses a narrow nav rail, a session list, a calm conversation stream and a changes panel. The palette is the fixed BOS dark base with the wallpaper accent kept for active states.</p>
-
-            <div class="permission">
-              <div class="permission-head">
-                <div class="tool-icon"><svg class="icon"><use href="#i-terminal"/></svg></div>
-                <div>
-                  <div class="permission-title">Run a command?</div>
-                  <div class="permission-sub">Render a screenshot to check the layout</div>
-                </div>
-              </div>
-              <div class="command"><span class="prompt">$</span>chromium --headless --screenshot=mockup.png --window-size=1920,1200 mockup.html</div>
-              <div class="permission-actions">
-                <button class="btn btn-primary">Allow once <kbd>Enter</kbd></button>
-                <button class="btn btn-secondary">Always allow</button>
-                <button class="btn btn-ghost">Deny</button>
-                <div class="permission-spacer"></div>
-                <span style="color: #5f7c8e; font-size: 10px;">Build agent</span>
-              </div>
+        <div>
+          <div class="section-title">Session</div>
+          <div class="ctx-card">
+            <div class="meta-rows">
+              <div class="meta-row"><span>Agent</span><b id="metaAgent">build</b></div>
+              <div class="meta-row"><span>Model</span><b id="metaModel">DeepSeek V4.1 Flash 1214</b></div>
+              <div class="meta-row"><span>Provider</span><b id="metaProvider">OpenCode Go</b></div>
+              <div class="meta-row"><span>Session</span><b id="metaSession" class="mono" style="font-family: var(--mono); font-size: 9px;">ses_d4cb...</b></div>
+              <div class="meta-row"><span>Messages</span><b id="metaMessages">68</b></div>
+              <div class="meta-row"><span>Updated</span><b id="metaUpdated">now</b></div>
             </div>
           </div>
         </div>
-      </div>
-    </div>
 
-    <footer class="composer-wrap">
-      <div class="composer">
-        <div class="composer-box">
-          <div class="composer-input" contenteditable="true" data-placeholder="Ask breadcode to build, explain or change something..."></div>
-          <div class="composer-bar">
-            <div class="composer-left">
-              <button class="chip" aria-label="Attach"><svg class="icon"><use href="#i-plus"/></svg></button>
-              <button class="chip"><svg class="icon"><use href="#i-file"/></svg>files</button>
-              <button class="chip accent"><svg class="icon"><use href="#i-spark"/></svg>build</button>
-            </div>
-            <div class="composer-right">
-              <span class="send-hint">Enter to send</span>
-              <button class="send-btn" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
-            </div>
+        <div class="ctx-tip">
+          <svg class="icon"><use href="#i-shield"/></svg>
+          <span>Permissions come from OpenCode. breadcode shows each command or edit before it runs and never answers for you.</span>
+        </div>
+      </div>
+
+      <div class="ins-body" id="insChanges" hidden>
+        <div>
+          <div class="section-title">Changed files <span>3 files</span></div>
+          <div class="file-list" id="fileList">
+            <button class="file-row active">
+              <span class="file-icon html">H</span>
+              <span class="file-name">mockup.html</span>
+              <span><span class="plus">+248</span></span>
+            </button>
+            <button class="file-row">
+              <span class="file-icon md">M</span>
+              <span class="file-name">README.md</span>
+              <span><span class="plus">+12</span><span class="minus">-2</span></span>
+            </button>
+            <button class="file-row">
+              <span class="file-icon md">M</span>
+              <span class="file-name">AGENTS.md</span>
+              <span><span class="plus">+5</span></span>
+            </button>
           </div>
         </div>
-        <div class="composer-foot">
-          <span class="dot"></span>
-          OpenCode server connected
-          <span style="color: #3f4a4f;">·</span>
-          localhost:4096
-          <span style="margin-left: auto; color: #556167;">Knead · workspace 3</span>
-        </div>
-      </div>
-    </footer>
-  </section>
 
-  <!-- Context panel -->
-  <aside class="context">
-    <div class="ctx-head">
-      <div class="ctx-title">Changes</div>
-      <span class="count-pill">3 files</span>
-    </div>
-
-    <div class="file-list">
-      <div class="file-row active">
-        <span class="file-icon html">H</span>
-        <span class="file-name">mockup.html</span>
-        <span class="file-stat"><span class="plus">+248</span></span>
-      </div>
-      <div class="file-row">
-        <span class="file-icon md">M</span>
-        <span class="file-name">README.md</span>
-        <span class="file-stat"><span class="plus">+12</span><span class="minus">-2</span></span>
-      </div>
-      <div class="file-row">
-        <span class="file-icon md">M</span>
-        <span class="file-name">AGENTS.md</span>
-        <span class="file-stat"><span class="plus">+5</span></span>
-      </div>
-    </div>
-
-    <div class="diff-card">
-      <div class="diff-card-head">
-        <span class="mono">mockup.html</span>
-        <span>new file</span>
-      </div>
-      <pre class="diff-code"><span class="line add">+ &lt;div class="app"&gt;</span>
-<span class="line add">+   &lt;nav class="rail"&gt;...&lt;/nav&gt;</span>
-<span class="line add">+   &lt;aside class="sessions"&gt;...&lt;/aside&gt;</span>
-<span class="line add">+   &lt;main class="chat"&gt;</span>
+        <div class="diff-card">
+          <div class="diff-card-head">
+            <span style="font-family: var(--mono);">mockup.html</span>
+            <span>new file</span>
+          </div>
+          <pre class="diff-code" style="margin: 0;"><span class="line add">+ &lt;div class="app"&gt;</span>
+<span class="line add">+   &lt;header class="appbar"&gt;...&lt;/header&gt;</span>
+<span class="line add">+   &lt;main class="workspace"&gt;</span>
 <span class="line add">+     &lt;div class="permission"&gt;</span>
 <span class="line add">+       <span class="kw">&lt;button&gt;Allow once&lt;/button&gt;</span></span>
 <span class="line add">+     &lt;/div&gt;</span>
 <span class="line add">+   &lt;/main&gt;</span>
 <span class="line add">+ &lt;/div&gt;</span></pre>
-    </div>
+        </div>
 
-    <div class="ctx-section">
-      <div class="ctx-section-head">Todos <span>2 of 4</span></div>
-      <div class="todo-card">
-        <div class="todo done">
-          <span class="box"><svg class="icon"><use href="#i-check"/></svg></span>
-          <span>Match the Knead shell bar</span>
+        <div>
+          <div class="section-title">Todos <span id="todoCount">2 of 4</span></div>
+          <div class="todo-card" id="todoList">
+            <button class="todo done" data-todo="0">
+              <span class="box"><svg class="icon"><use href="#i-check"/></svg></span>
+              <span>Import real OpenCode session data</span>
+            </button>
+            <button class="todo done" data-todo="1">
+              <span class="box"><svg class="icon"><use href="#i-check"/></svg></span>
+              <span>Keep CLI context, MCP and usage panels visible</span>
+            </button>
+            <button class="todo active" data-todo="2">
+              <span class="box"></span>
+              <span>Make tabs, composer and commands interactive</span>
+            </button>
+            <button class="todo" data-todo="3">
+              <span class="box"></span>
+              <span>Check the layout at 1920x1200</span>
+            </button>
+          </div>
         </div>
-        <div class="todo done">
-          <span class="box"><svg class="icon"><use href="#i-check"/></svg></span>
-          <span>Session list and conversation stream</span>
-        </div>
-        <div class="todo active">
-          <span class="box"></span>
-          <span>Show a permission prompt in progress</span>
-        </div>
-        <div class="todo">
-          <span class="box"></span>
-          <span>Check the layout at 1920x1200</span>
+
+        <div class="ctx-tip">
+          <svg class="icon"><use href="#i-info"/></svg>
+          <span>Changes are read from the active OpenCode session snapshot. Use Copy ID or Export in the header to take the session elsewhere.</span>
         </div>
       </div>
-    </div>
-
-    <div class="ctx-section">
-      <div class="ctx-section-head">Session</div>
-      <div class="meta-card">
-        <div class="meta-row"><span>Agent</span><b>build</b></div>
-        <div class="meta-row"><span>Model</span><b>default</b></div>
-        <div class="meta-row"><span>Branch</span><b class="mono" style="font-size: 10px;">main</b></div>
-        <div class="meta-row"><span>Tokens</span><b>18.4k</b></div>
-      </div>
-    </div>
-
-    <div class="ctx-spacer"></div>
-
-    <div class="ctx-tip">
-      <svg class="icon"><use href="#i-shield"/></svg>
-      <span>Permissions come from OpenCode. breadcode shows each command or edit before it runs and never answers for you.</span>
-    </div>
-  </aside>
+    </aside>
+  </div>
 </div>
 
+<!-- Command palette -->
+<div class="overlay" id="paletteOverlay" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette-input">
+      <svg class="icon"><use href="#i-command"/></svg>
+      <input id="paletteInput" type="text" placeholder="Type a command or search..." autocomplete="off">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="palette-list" id="paletteList"></div>
+    <div class="palette-foot">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> navigate</span>
+      <span><kbd>Enter</kbd> run</span>
+      <span style="margin-left: auto;">OpenCode commands</span>
+    </div>
+  </div>
+</div>
+
+<!-- Settings modal -->
+<div class="overlay" id="settingsOverlay" hidden>
+  <div class="settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="modal-head">
+      <h3>breadcode settings</h3>
+      <button class="icon-btn" id="closeSettingsBtn" title="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="setting-row">
+        <div>Open thought blocks by default<small>Show reasoning text without clicking</small></div>
+        <input type="checkbox" id="setShowThoughts">
+      </div>
+      <div class="setting-row">
+        <div>Expand tool output by default<small>Show full command output in each card</small></div>
+        <input type="checkbox" id="setExpandTools">
+      </div>
+      <div class="setting-row">
+        <div>Permission mode<small>What happens before a shell tool runs</small></div>
+        <select id="setPermission">
+          <option value="ask">Ask every command</option>
+          <option value="allow">Always allow</option>
+          <option value="deny">Deny commands</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <div>Session data<small>Imported from the local OpenCode database</small></div>
+        <span class="meta-chip" id="settingsSessionCount">30 sessions</span>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="settingsExportBtn">Export current session</button>
+      <button class="btn btn-primary" id="settingsDoneBtn">Done</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script id="session-data" type="application/json">{"activeId":"ses_d4cb4b543ffe2RLM68CIqEZJAp","openTabs":["ses_d59c5561dffeZUdq0RENheTvWq","ses_d6e9325c1ffe3bxih4abjpxxcp","ses_d518b445effeYry9jts1nnszEl","ses_d4d614a2bffeIfTQBD4ZKjjnA6","ses_d4d42b9fdffed1Q1l1rabr7Wo0","ses_d4cb4b543ffe2RLM68CIqEZJAp"],"sessions":[{"id":"ses_d59c5561dffeZUdq0RENheTvWq","title":"AI learns to fly car","directory":"/home/breadway/Projects/Learning/flying-car-rl","agent":"build","model":"Claude Opus 5.6","provider":"CLIProxy","context":364051,"updated":"Yesterday","prompt":"I want to do this. /home/breadway/Downloads/YTSave.to_YouTube_Media_jnKVe2eIlGo_AI-Learns-to-Fly-a-Car-Deep-Reinforcement-Learning_001_720p.mp4","opened":true,"messages_count":4496,"context_pct":36},{"id":"ses_d6e9325c1ffe3bxih4abjpxxcp","title":"Best inference engine for iGPU","directory":"/home/breadway/Projects/Tools/ternarynet-llama","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":472981,"updated":"4h","prompt":"I think I want to make an inference backend that is optimised specifically for my iGPU. not build it all myself obviously, but start from an existing engine. which engine would be best to start with?","opened":true,"messages_count":3589,"context_pct":47},{"id":"ses_d518b445effeYry9jts1nnszEl","title":"Thoughts on BOS","directory":"/home/breadway","agent":"build","model":"Claude Opus 5.6","provider":"CLIProxy","context":145666,"updated":"11m","prompt":"hey opus, BOS? what do you think?","opened":true,"messages_count":1560,"context_pct":15},{"id":"ses_d4d614a2bffeIfTQBD4ZKjjnA6","title":"Lightweight browser for BOS","directory":"/home/breadway","agent":"build","model":"Claude Opus 5.6","provider":"CLIProxy","context":722183,"updated":"10m","prompt":"I think I want to make my own browser for BOS. it would need to very lightweight","opened":true,"messages_count":172,"context_pct":72},{"id":"ses_d4d42b9fdffed1Q1l1rabr7Wo0","title":"Breadboard bugs and interactive redesign","directory":"/home/breadway","agent":"build","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","context":460499,"updated":"now","prompt":"review breadboard for any bugs or issues, and also critique it's UI and UX. after completing, give me a mockup for what your proposed changes to UI and UX would look like (use dummy data and make it interactive) using a html file placed in downloads","opened":true,"messages_count":262,"context_pct":46},{"id":"ses_d4cb4b543ffe2RLM68CIqEZJAp","title":"Breadcode remotes and breadboard setup","directory":"/home/breadway","agent":"build","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","context":121891,"updated":"now","prompt":"new project: breadcode. make the Bread Ecosystem dir in projects and the two remotes, github origin, and add to breadboard","opened":true,"messages_count":69,"tokens":121891,"context_pct":12,"duration":"2m 47s","speed":"216.1 tok/s","messages":[{"role":"user","text":"give me a breadcode mockup in html following the design of the Knead ported apps"},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"16.6s","content":[{"type":"reasoning","text":"We need create an HTML mockup for breadcode following design of Knead ported apps, based on screenshot. The screenshot appears to be bos-settings? Actually shows settings page left sidebar + breadbin file manager on right? Wait screenshot 1920x1200 desktop with top bar Knead, left sidebar vertical icons (Home, Internet, Look, Screen, Mouse, Apps, Updates, Privacy, Computer) = bos-settings, main area \"Still up, breadway?\" settings dashboard; right half is breadbin file manager. The user says \"following the design of the Knead ported apps\" and attached image showing design language: dark base #0c0c0c, panels #111/#1a1a1a, blue accent #7fc7f0? rounded 10-12px corners, Muted labels, 2-column cards, top bar. We need create breadcode mockup in HTML likely in repo or somewhere. Need decide location: probably `~/Projects/Bread Ecosystem/breadcode/mockup.html` or `design/mockup.html` or docs. Maybe open in browser? We can create a static HTML mockup file with a full desktop/app layout. Should follow design of Knead apps: top bar (workspaces, time, stats), app window with sidebar, breadcode frontend for opencode: projects/sessions sidebar, conversation, tool calls, diff, prompt composer, permission prompt maybe. Use screenshot aesthetic: dark #0b0d0e, card #14171a, accent #8ac7f0? Let's sample exact colors from image if available? The image is attached inline, not a file path. Could approximate from observed style. We could use Pillow? Not available file. We can infer from known bread-theme palette: fixed bg #0c0c0c, surface #1a1a1a, overlay etc. Screenshot seems background #0c0f1...","duration":"12.3s"},{"type":"tool","name":"shell","status":"completed","output":"/usr/share/fonts/noto/NotoSansTaiLe-Regular.ttf: Noto Sans Tai Le:style=Regular\n/usr/share/fonts/noto/NotoSansLaoLooped-Regular.ttf: Noto Sans Lao Looped:style=Regular\n/usr/share/fonts/noto/NotoSansGothic-Regular.ttf: Noto Sans Gothic:style=Regular\n/usr/share/fonts/noto-cjk/NotoSansCJK-Light.ttc: Noto Sans CJK JP,Noto Sans CJK JP Light:style=Light,Regular\n/usr/share/fonts/noto/NotoSansKhmer-Black.ttf: Noto Sans Khmer,Noto Sans Khmer Black:style=Black,Regular\n/usr/share/fonts/noto/NotoSansTamilUI-Light.ttf: Noto Sans Tamil UI,Noto Sans Tamil UI Light:style=Light,Regular\n/usr/share/fonts/noto/NotoSansTelugu-Bold.ttf: Noto Sans Telugu:style=Bold\n/usr/share/fonts/noto/NotoSansSymbols-Black.ttf: Noto Sans Symbols,Noto Sans Symbols Black:style=Black,Regular\n/usr/share/fonts/noto/NotoSansDevanagari-Medium.ttf: Noto Sans Devanagari,Noto Sans Devanagari Medium:style=Medium,Regular\n/usr/share/fonts/noto/NotoSansLaoLooped-Thin.ttf: Noto Sans Lao Looped,Noto Sans Lao Looped Thin:style=Thin,Regular\n--- browsers ---\n/usr/bin/chromium\nchromium-browser not found\ngoogle-chrome not found\nfirefox not found\n--- python ---\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n--- node ---\nchromium-1234\nchromium-1243\nchromium_headless_shell-1234\nchromium_headless_shell-1243\nffmpeg-1011\n","command":"fc-list | grep -i \"Varela\\|Noto Sans\\|Inter\" | head -10; echo '--- browsers ---'; which chromium chromium-browser google-chrome firefox 2>/dev/null; echo '--- python ---'; python3 -c \"import playwright; print('playwright ok')\" 2>&1 | head -2; echo '--- node ---'; ls ~/.cache/ms-playwright 2>/dev/null | head","duration":"1.2s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"17.8s","content":[{"type":"reasoning","text":"Chromium headless available. Could screenshot and inspect using read image. Let's create high-quality HTML 1600x1000? The screenshot 1920x1200; user likely runs in browser. Make responsive-ish at full viewport, min-width 1200, height 100vh. Use CSS grid. We'll aim 1600x1000 screenshot. Should we include full Knead top bar? Yes to situate in new BOS DE, matching screenshot. Could include 2 apps? No, breadcode full window under top bar. Maybe keep narrow left nav rail from bos-settings style and make breadcode's own window. The screenshot's design language: flat dark surfaces, accent blue rounded cards. We'll use Varela Round fallback; maybe install? no need. Check fonts maybe \"Varela Round\" absent. Use \"Nunito Sans\" not installed. Use CSS font stack: 'Varela Round', 'Noto Sans', system-ui, sans-serif. Chromium local Noto Sans generic works? It might use Noto Sans. Fine.\n\nLet's craft HTML carefully. Structure:\n\n<body>\n<div class=\"desktop\">\n  <header class=\"bar\">\n    <div class=\"bar-left\">\n      <button class=\"ws\">1</button><button class=\"ws\">2</button><button class=\"ws active\">3</button>\n      <button class=\"bar-icon search\">svg</button>\n    </div>\n    <div class=\"bar-center\">\n      <span class=\"clock\">01:27</span>\n      <span class=\"date\">Sun 27 Dec</span>\n      <span class=\"moon-icon\">moon svg</span>\n      <span class=\"badge\">1</span>\n    </div>\n    <div class=\"bar-right\">\n      lightning, sliders? 2% RAM 29%, bluetooth, wifi, 97% AC, controls icon\n    </div>\n  </header>\n  <main class=\"app\">\n    <!-- rail -->\n    <nav class=\"rail\">\n      <div class=\"brand\">bc</div>? Mayb...","duration":"15.6s"},{"type":"tool","name":"shell","status":"completed","output":"Switched to a new branch 'feature/ui-mockup'\n","command":"cd ~/Projects/\"Bread Ecosystem\"/breadcode && git checkout -b feature/ui-mockup","duration":"759ms"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"4.1s","content":[{"type":"reasoning","text":"Now write mockup.html. Let's be detailed with CSS. Need make visual nice.\n\nFont: Use 'Varela Round' if installed? Not. We can embed Google font? offline no. Could use Noto Sans local. Font stack: 'Varela Round', 'Noto Sans', 'DejaVu Sans', sans-serif. Noto Sans available probably via /usr/share/fonts/noto/NotoSans-Regular.ttf. It will render. Screenshot font looks like Varela Round slightly rounded. Could try to find a rounded font installed like Quicksand/Nunito? Check fc-list search \"Round|Nunito|Quicksand|Comfortaa\". Let's do quick maybe before writing.","duration":"1.3s"},{"type":"tool","name":"shell","status":"completed","output":"Noto Sans\nNoto Sans,Noto Sans Black\nNoto Sans,Noto Sans Light\nNoto Sans,Noto Sans Medium\nNoto Sans,Noto Sans Thin\nVarela Round\n","command":"fc-list : family | grep -iE \"round|nunito|quicksand|comfortaa|varela|ubuntu|noto sans$|noto sans,\" | sort -u | head -20","duration":"700ms"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"69.4s","content":[{"type":"reasoning","text":"Varela Round installed! Great. Use it.\n\nNow build HTML. Let's carefully design SVG icons. We'll define symbols:\n\ni-search: circle cx11 cy11 r7; line 16.5 16.5 21 21\ni-wifi: paths arcs\ni-bt: bluetooth\ni-moon: path\ni-bolt: polygon\ni-sliders: three lines with circles? settings icon\ni-chat: rounded message\ni-folder\ni-diff: maybe branch icon\ni-terminal: chevron + line\ni-settings: gear\ni-plus\ni-file: document\ni-check\ni-circle\ni-arrow-up\ni-arrow-right\ni-chevron-right\ni-more: three dots\ni-panel: sidebar icon\ni-clock\ni-spark: sparkle for assistant\ni-shield maybe\ni-x\ni-attach\ni-code\n\nTop bar:\nleft workspace buttons. active 3 light blue rounded 12, ink dark.\ncenter: time 01:27, date Sun 27 Dec, moon icon, badge 1.\nright: bolt icon + sliders? screenshot has lightning, gear-ish + \"2% RAM 29%\", bluetooth, wifi, \"97% AC\", settings. We'll match.\n\nRail:\nbrand mark? Screenshot's rail has no brand, starts Home; but breadcode maybe top blank then Sessions etc. Put a small brand tile maybe \">/_\" code mark in accent? Better rail matches settings: vertical nav items starting at top 24px, each icon in 40px and label. Active has background #1b2022 rounded 12 and accent icon/label white. items: Sessions (chat), Projects (folder), Changes (diff), Terminal (terminal), Settings (sliders? use gear). At bottom maybe a round blue avatar \"B\" not needed. Could add help icon.\n\nSessions sidebar:\nheader row \"breadcode\" h1 22px maybe with small subtitle \"OpenCode frontend\"? Screenshot content title ~30. In sidebar app title 20. Plus new session accent pill button? Use full-width \"New session\" accent button w...","duration":"65.4s"},{"type":"tool","name":"write","status":"completed","output":"Created file successfully: Projects/Bread Ecosystem/breadcode/mockup.html","path":"/home/breadway/Projects/Bread Ecosystem/breadcode/mockup.html","summary":"Wrote 1,463 lines (40 KB)","duration":"56.0s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"4.2s","content":[{"type":"reasoning","text":"Now render screenshot with chromium at 1920x1200. Use file URL escaped spaces. Then inspect.","duration":"575ms"},{"type":"tool","name":"shell","status":"completed","output":"/usr/lib/chromium/chromium: error while loading shared libraries: libsimdutf.so.36: cannot open shared object file: No such file or directory\nls: cannot access '/tmp/opencode/breadcode-mockup.png': No such file or directory\nExit code: 2","command":"cd /tmp/opencode && chromium --headless=new --no-sandbox --disable-gpu --hide-scrollbars --screenshot=/tmp/opencode/breadcode-mockup.png --window-size=1920,1200 \"file:///home/breadway/Projects/Bread%20Ecosystem/breadcode/mockup.html\" 2>&1 | tail -3; ls -lh /tmp/opencode/breadcode-mockup.png","duration":"1.4s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"4.1s","content":[{"type":"reasoning","text":"Chromium missing library? Maybe use playwright chromium in cache. Find binary.","duration":"606ms"},{"type":"tool","name":"shell","status":"completed","output":"/home/breadway/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome\n/home/breadway/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome\nchrome_100_percent.pak\nchrome_200_percent.pak\nchrome_crashpad_handler\nchrome-sandbox\nchromium\nicudtl.dat\nlibEGL.so\nlibGLESv2.so\nlibqt6_shim.so\nlibvk_swiftshader.so\n/usr/lib/libsimdutf.so\n/usr/lib/libsimdutf.so.37\n/usr/lib/libsimdutf.so.37.0.0\n","command":"find ~/.cache/ms-playwright -maxdepth 3 -type f \\( -name chrome -o -name headless_shell \\) 2>/dev/null | head; ls /usr/lib/chromium 2>/dev/null | head; find /usr -name 'libsimdutf*' 2>/dev/null | head","duration":"1.9s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"4.5s","content":[{"type":"reasoning","text":"Use playwright chromium binary.","duration":"594ms"},{"type":"tool","name":"shell","status":"completed","output":"[3572383:3572391:1227/013000.214896:ERROR:base/nix/mime_util_xdg.cc:139] Invalid mime.cache file does not contain null prior to ALIAS_LIST_OFFSET=44\n[3572429:3572437:1227/013000.338081:ERROR:base/nix/mime_util_xdg.cc:139] Invalid mime.cache file does not contain null prior to ALIAS_LIST_OFFSET=44\n205796 bytes written to file /tmp/opencode/breadcode-mockup.png\n-rw-r--r-- 1 breadway breadway 201K Dec 27 01:30 /tmp/opencode/breadcode-mockup.png\n","command":"cd /tmp/opencode && ~/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --screenshot=/tmp/opencode/breadcode-mockup.png --window-size=1920,1200 \"file:///home/breadway/Projects/Bread%20Ecosystem/breadcode/mockup.html\" 2>&1 | tail -3; ls -lh /tmp/opencode/breadcode-mockup.png","duration":"2.1s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"3.2s","content":[{"type":"tool","name":"read","status":"completed","output":"Image read successfully","path":"/tmp/opencode/breadcode-mockup.png","summary":"Read file","duration":"636ms"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"11.1s","content":[{"type":"reasoning","text":"The screenshot looks good but there is an issue in diff card: because CSS class `.add` applies green color and background, but in HTML inside `<pre>` some lines have nested span class kw; looks okay. However I see `<nav class=\"rail\">...</nav>` has `...` maybe rendered `...` fine. Wait the mockup looks slightly small text due 1920 screenshot but original screenshot also similar. The rail brand icon is my CSS diagonal stripe design; looks like a weird slanted circle? It rendered as rounded square with diagonal band, maybe resembles \"bread\"? Hmm actual brand icon in screenshot not present (app rail starts with home). I could improve brand icon to a code glyph instead of odd diagonal. In screenshot, it looked like a light blue rounded square with diagonal slash? Actually my CSS produces weird diagonal; let me replace with actual SVG code icon inside accent square, more legible. Also top bar in screenshot had 3 workspaces 1 2 3 and activated 3; ours has active \"3\" though image top left says 3 with small tick? fine. Sidebar maybe the session name \"Design the breadcode mockup\" matches user request, good. There is huge empty space in conversation between permission card and composer, because chat content short; that's fine but could add final assistant message or maybe \"The mockup is ready\" below permission to fill; but permission pending means work in progress, so empty space is natural. However in actual breadcode, maybe show composer at bottom; yes. Could maybe increase stream content or at 1200 height empty space is ~220px; acceptable. The right panel Todos: \"Match the Knead...","duration":"6.9s"},{"type":"tool","name":"edit","status":"completed","output":"Edited Projects/Bread Ecosystem/breadcode/mockup.html (1 replacement)","path":"/home/breadway/Projects/Bread Ecosystem/breadcode/mockup.html","summary":"Edited file","duration":"2.4s"},{"type":"tool","name":"edit","status":"completed","output":"Edited Projects/Bread Ecosystem/breadcode/mockup.html (1 replacement)","path":"/home/breadway/Projects/Bread Ecosystem/breadcode/mockup.html","summary":"Edited file","duration":"1.8s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"6.1s","content":[{"type":"reasoning","text":"Re-render check top-left crop maybe.","duration":"838ms"},{"type":"tool","name":"shell","status":"completed","output":"-rw-r--r-- 1 breadway breadway 203K Dec 27 01:30 /tmp/opencode/breadcode-mockup.png\n","command":"cd /tmp/opencode && ~/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --screenshot=/tmp/opencode/breadcode-mockup.png --window-size=1920,1200 \"file:///home/breadway/Projects/Bread%20Ecosystem/breadcode/mockup.html\" >/dev/null 2>&1; ls -lh /tmp/opencode/breadcode-mockup.png","duration":"2.6s"},{"type":"tool","name":"shell","status":"completed","output":"## feature/ui-mockup\n?? mockup.html\n","command":"cd ~/Projects/\"Bread Ecosystem\"/breadcode && git status --short --branch && grep -n \"-\" mockup.html || true","duration":"764ms"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"9.7s","content":[{"type":"reasoning","text":"Let's quickly inspect updated image maybe top-left only not necessary, but good to ensure brand tile. Could read image again maybe same; I'll trust. Commit, push, PR merge. Should we add mockup to README? maybe link not necessary. Commit message \"docs: add breadcode HTML mockup\". Use no AI attribution, no em dash. Then push origin/forgejo branch, open PR, merge, sync, delete. Use shell. Ensure `gh pr merge` no issues. Let's do.","duration":"1.3s"},{"type":"tool","name":"shell","status":"completed","output":"[feature/ui-mockup 06d48eb] docs: add breadcode HTML mockup\n 1 file changed, 1463 insertions(+)\n create mode 100644 mockup.html\n * [new branch]      feature/ui-mockup -> feature/ui-mockup\nbranch 'feature/ui-mockup' set up to track 'origin/feature/ui-mockup'.\nTo https://git.breadway.dev/Breadway/breadcode.git\n * [new branch]      feature/ui-mockup -> feature/ui-mockup\n{\"headRefName\":\"feature/ui-mockup\",\"number\":2,\"state\":\"OPEN\",\"title\":\"docs: add breadcode HTML mockup\"}\n","command":"cd ~/Projects/\"Bread Ecosystem\"/breadcode && git add mockup.html && git commit -m \"docs: add breadcode HTML mockup\" && git push -u origin feature/ui-mockup 2>&1 | tail -2 && git push forgejo feature/ui-mockup 2>&1 | tail -2 && gh pr create --title \"docs: add breadcode HTML mockup\" --body \"Adds a self-contained HTML mockup of the breadcode app following the Knead app design language.\" >/dev/null 2>&1; gh pr list --json number,title,state,headRefName --jq '.[0]'","duration":"6.8s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"13.4s","content":[{"type":"reasoning","text":"Wait mockup file 1463 lines? I wrote around 900? Fine. Merge PR and sync main.","duration":"951ms"},{"type":"tool","name":"shell","status":"completed","output":"Switched to branch 'main'\nYour branch is up to date with 'origin/main'.\n 1 file changed, 1463 insertions(+)\n create mode 100644 mockup.html\nTo https://git.breadway.dev/Breadway/breadcode.git\n   339cf96..19057cf  main -> main\nDeleted branch feature/ui-mockup (was 06d48eb).\n - [deleted]         feature/ui-mockup\n - [deleted]         feature/ui-mockup\n19057cf Merge pull request #2 from Breadway/feature/ui-mockup\n06d48eb docs: add breadcode HTML mockup\n339cf96 Merge pull request #1 from Breadway/feature/design-brief\norigin: 19057cf2f8ab0445f486209cae9c41ac5eb007cc\nforgejo: 19057cf2f8ab0445f486209cae9c41ac5eb007cc\n-rw-r--r-- 1 breadway breadway 41K Dec 27 01:30 mockup.html\n","command":"cd ~/Projects/\"Bread Ecosystem\"/breadcode && gh pr merge 2 --merge >/dev/null 2>&1; git checkout main && git pull --ff-only origin main 2>&1 | tail -2 && git push forgejo main 2>&1 | tail -2; git branch -d feature/ui-mockup; git push origin --delete feature/ui-mockup 2>&1 | tail -1; git push forgejo --delete feature/ui-mockup 2>&1 | tail -1; git log --oneline -3; echo \"origin: $(git rev-parse origin/main)\"; echo \"forgejo: $(git rev-parse forgejo/main 2>/dev/null || git ls-remote forgejo main | cut -f1)\"; ls -lh mockup.html","duration":"10.8s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"3.2s","content":[{"type":"text","text":"Added the mockup at `~/Projects/Bread Ecosystem/breadcode/mockup.html`.\n\nIt follows the Knead ported app design from your screenshot:\n\n- Knead top bar with workspaces, clock, notifications and system stats\n- Narrow icon rail, session sidebar, conversation stream and right-hand context panel\n- Fixed dark BOS palette with light blue active states and Varela Round typography\n- OpenCode session flow with tool calls, file changes, permission prompt and composer\n- Light interactions for switching sessions, rail items and changed files\n- Self-contained HTML with no external dependencies\n\nOpen it in a browser:\n\n```sh\nxdg-open ~/Projects/\"Bread Ecosystem\"/breadcode/mockup.html\n```\n\nCommitted via PR #2, and `main` is synced on both origin and forgejo. A rendered preview is also at `/tmp/opencode/breadcode-mockup.png`."}]}]},{"id":"ses_d4cad2ab6ffedisXMQt9pZi21k","title":"55-minute auto-wake after rate limits","directory":"/home/breadway","agent":"build","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","context":95416,"updated":"20m","prompt":"is there a way you can wakeup the breadweb and thoughts on bos sessions in 55 minutes after their rate limit is reached and they can resume. make sure it does actually fire as if I were to send a chat to them.","opened":false,"messages_count":33,"context_pct":10},{"id":"ses_d4d1393b0ffeJ2U4chrorTzaw5","title":"Breadboard issue spend and audit fixes","directory":"/home/breadway/.worktrees/breadboard/fix/bb-376-spend-audit","agent":"build","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","context":267543,"updated":"50m","prompt":"make issue spend calculation for breadboard actually accurate, and close all of it's current issues from the last audit","opened":false,"messages_count":183,"context_pct":27},{"id":"ses_d4d4248d1ffe004H5caGzcEnyi","title":"Identity question in CLI","directory":"/home/breadway","agent":"build","model":"Claude Haiku 5.5","provider":"CLIProxy","context":28770,"updated":"3h","prompt":"what do you think you are running in?","opened":false,"messages_count":13,"context_pct":3},{"id":"ses_d4d7ea98cffeW4E7H4WdQ8Hmm5","title":"Zen Browser latest version check","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":40182,"updated":"4h","prompt":"is my current zen browser the latest one?","opened":false,"messages_count":24,"context_pct":4},{"id":"ses_d4de3c93bffeZkHiN7cTMAYDmx","title":"Earbuds connecting and disconnecting","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":87268,"updated":"5h","prompt":"I can't connect to my earbuds, it just keeps connecting and disconnecting","opened":false,"messages_count":27,"context_pct":9},{"id":"ses_d4e5c04a9ffesSDH47FtjCYkzk","title":"Bakery bugs and potential upgrades","directory":"/home/breadway/.worktrees/bread-ecosystem/fix/eco-154-bakery-audit","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":334988,"updated":"6h","prompt":"audit bakery for bugs and correctness, plus suggest upgrades that could be made to it","opened":false,"messages_count":378,"context_pct":33},{"id":"ses_d4e5d197affeXe9l7NZzDF2D64","title":"GPT 6.3 Astra cliproxy opencode","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":119510,"updated":"7h","prompt":"can you add GPT 6.3 Astra from cliproxy to my opencode config","opened":false,"messages_count":58,"context_pct":12},{"id":"ses_d4f7fe791ffeLPx3tEZ7GFyHEA","title":"Egress issues audit","directory":"/home/breadway","agent":"build","model":"Claude Opus 5.6","provider":"CLIProxy","context":885269,"updated":"8h","prompt":"Audit egress for any issues you can see","opened":false,"messages_count":72,"context_pct":89},{"id":"ses_d4ec3ff5fffebt4WqNQ2EKG3k4","title":"Drive cleanup to free space","directory":"/home/breadway","agent":"build","model":"Claude Sonnet 5.6","provider":"CLIProxy","context":64332,"updated":"10h","prompt":"can you clean up my drive to save some space please","opened":false,"messages_count":20,"context_pct":6},{"id":"ses_d880858d8ffe4nsIOlvgSujOhP","title":"ASTRA7 training limiting factor","directory":"/home/breadway","agent":"build","model":"Claude Opus 5.6","provider":"CLIProxy","context":664262,"updated":"21h","prompt":"what was the limiting factor for training ASTRA7?","opened":false,"messages_count":265,"context_pct":66},{"id":"ses_d538cca55ffeDIkNunkecJMteG","title":"Bread layout guidelines questionnaire","directory":"/home/breadway/Projects/Learning/flying-car-rl","agent":"build","model":"Claude Opus 5.6","provider":"CLIProxy","context":157562,"updated":"22h","prompt":"make me one of these but for the bread design system, start with a mock-up that is basically a questionairre for me to answer to solidify design choices and then the final one.\nhttps://developer.apple.com/design/human-interface-guidelines/layout\nhttps://m3.material.io/foundations/layout/canonical-examples/overview\nhttps://fluent2.microsoft.design/layout\nhttps://www.carbondesignsystem.com/building-blocks/foundation...","opened":false,"messages_count":154,"context_pct":16},{"id":"ses_d51a8fbcfffexTQpFhxP16VvVq","title":"Hermes and Hestia Jellyfin sessions","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":71749,"updated":"23h","prompt":"search across opencode sessions one hermes and hestia that had activity on the 23rd of december for jellyfin","opened":false,"messages_count":19,"context_pct":7},{"id":"ses_d52e8cc39ffe8vo6e35x0iH6zF","title":"Symbolia-Assurance hybrid-cls-v2 repository","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":149556,"updated":"Yesterday","prompt":"what is this? https://github.com/Symbolia-Assurance/hybrid-cls-v2","opened":false,"messages_count":70,"context_pct":15},{"id":"ses_d5432f4c6fferVzI2MeO7MS7gy","title":"Neutrino-2 4-bit iq4xs quantisation","directory":"/home/breadway/Projects/Learning/flying-car-rl","agent":"build","model":"Claude Sonnet 5.6","provider":"CLIProxy","context":99282,"updated":"Yesterday","prompt":"can I run this? https://huggingface.co/FermionResearch/Neutrino-2","opened":false,"messages_count":573,"context_pct":10},{"id":"ses_d531ee265ffe5fTbdHNLti1cMB","title":"Claude OAuth for cliproxy","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":120072,"updated":"Yesterday","prompt":"give me an OAuth for cliproxy claude","opened":false,"messages_count":71,"context_pct":12},{"id":"ses_d5396a64cffewj90dnFULvzJ69","title":"anomalyco/blood for my projects","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":85011,"updated":"Yesterday","prompt":"blood might be amazing for my projects https://github.com/anomalyco/blood","opened":false,"messages_count":20,"context_pct":9},{"id":"ses_dcfb17f2affeP41tWnwMNrrvJP","title":"Antigravity support on hestia CLIProxy","directory":"/home/breadway","agent":"build","model":"SubQ Savant 1.5","provider":"SubQ","context":409952,"updated":"Yesterday","prompt":"can we add antigravity to CLIProxy on hestia?","opened":false,"messages_count":272,"context_pct":41},{"id":"ses_d56a644a5ffeFdz39TLEtf39qi","title":"Restore deepseek v4.1 flash 1214","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":96679,"updated":"Yesterday","prompt":"can you add deepseek v4.1 flash 1214 back to my opencode config","opened":false,"messages_count":20,"context_pct":10},{"id":"ses_d573adf25ffe67LI2eks71nYgd","title":"Fix l3 expert for bc","directory":"/home/breadway/Projects/Learning/flying-car-rl","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":330360,"updated":"2d","prompt":"can you fix the l3 expert used for bc","opened":false,"messages_count":319,"context_pct":33},{"id":"ses_d59eb4a7effeDZANV0ykdvSz4S","title":"Laptop vs Arc A380 for LLM training","directory":"/home/breadway","agent":"build","model":"deepseek-v4.1-flash-free","provider":"opencode","context":20921,"updated":"2d","prompt":"is this laptop or my arc a380 better for training an LLM?","opened":false,"messages_count":4,"context_pct":2},{"id":"ses_d5de7439fffeFIzMhu2WVxSsKX","title":"Breadboard RAM usage status","directory":"/home/breadway","agent":"build","model":"Ternary-Qwen4-35B-A3B","provider":"llamacpp","context":42730,"updated":"3d","prompt":"what is my current ram usage and state of Breadboard?","opened":false,"messages_count":6,"context_pct":4},{"id":"ses_d5e3910ccffeoE4N0ADD9Jm30a","title":"Add Muse-Glimmer-1.5-30B-Uncensored-GGUF to llama server","directory":"/home/breadway/Projects/Tools/ternarynet-llama","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":77870,"updated":"3d","prompt":"download this and add it to my llama server\nhttps://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF","opened":false,"messages_count":32,"context_pct":8},{"id":"ses_d925d4c86ffeGcsT8avI3vhYuv","title":"Breadboard backlog management","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":596982,"updated":"5d","prompt":"breadboard is getting a pretty massive backlog, how can we manage it?","opened":false,"messages_count":2280,"context_pct":60},{"id":"ses_d6838c225ffeKwgcqo5aOpjcHP","title":"Fix issue in attached image","directory":"/home/breadway","agent":"build","model":"Muse Ember 1.1","provider":"OpenCode Go","context":115728,"updated":"5d","prompt":"fix this","opened":false,"messages_count":59,"context_pct":12}],"activeMessages":[{"role":"user","text":"give me a breadcode mockup in html following the design of the Knead ported apps"},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"16.6s","content":[{"type":"reasoning","text":"We need create an HTML mockup for breadcode following design of Knead ported apps, based on screenshot. The screenshot appears to be bos-settings? Actually shows settings page left sidebar + breadbin file manager on right? Wait screenshot 1920x1200 desktop with top bar Knead, left sidebar vertical icons (Home, Internet, Look, Screen, Mouse, Apps, Updates, Privacy, Computer) = bos-settings, main area \"Still up, breadway?\" settings dashboard; right half is breadbin file manager. The user says \"following the design of the Knead ported apps\" and attached image showing design language: dark base #0c0c0c, panels #111/#1a1a1a, blue accent #7fc7f0? rounded 10-12px corners, Muted labels, 2-column cards, top bar. We need create breadcode mockup in HTML likely in repo or somewhere. Need decide location: probably `~/Projects/Bread Ecosystem/breadcode/mockup.html` or `design/mockup.html` or docs. Maybe open in browser? We can create a static HTML mockup file with a full desktop/app layout. Should follow design of Knead apps: top bar (workspaces, time, stats), app window with sidebar, breadcode frontend for opencode: projects/sessions sidebar, conversation, tool calls, diff, prompt composer, permission prompt maybe. Use screenshot aesthetic: dark #0b0d0e, card #14171a, accent #8ac7f0? Let's sample exact colors from image if available? The image is attached inline, not a file path. Could approximate from observed style. We could use Pillow? Not available file. We can infer from known bread-theme palette: fixed bg #0c0c0c, surface #1a1a1a, overlay etc. Screenshot seems background #0c0f1...","duration":"12.3s"},{"type":"tool","name":"shell","status":"completed","output":"/usr/share/fonts/noto/NotoSansTaiLe-Regular.ttf: Noto Sans Tai Le:style=Regular\n/usr/share/fonts/noto/NotoSansLaoLooped-Regular.ttf: Noto Sans Lao Looped:style=Regular\n/usr/share/fonts/noto/NotoSansGothic-Regular.ttf: Noto Sans Gothic:style=Regular\n/usr/share/fonts/noto-cjk/NotoSansCJK-Light.ttc: Noto Sans CJK JP,Noto Sans CJK JP Light:style=Light,Regular\n/usr/share/fonts/noto/NotoSansKhmer-Black.ttf: Noto Sans Khmer,Noto Sans Khmer Black:style=Black,Regular\n/usr/share/fonts/noto/NotoSansTamilUI-Light.ttf: Noto Sans Tamil UI,Noto Sans Tamil UI Light:style=Light,Regular\n/usr/share/fonts/noto/NotoSansTelugu-Bold.ttf: Noto Sans Telugu:style=Bold\n/usr/share/fonts/noto/NotoSansSymbols-Black.ttf: Noto Sans Symbols,Noto Sans Symbols Black:style=Black,Regular\n/usr/share/fonts/noto/NotoSansDevanagari-Medium.ttf: Noto Sans Devanagari,Noto Sans Devanagari Medium:style=Medium,Regular\n/usr/share/fonts/noto/NotoSansLaoLooped-Thin.ttf: Noto Sans Lao Looped,Noto Sans Lao Looped Thin:style=Thin,Regular\n--- browsers ---\n/usr/bin/chromium\nchromium-browser not found\ngoogle-chrome not found\nfirefox not found\n--- python ---\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n--- node ---\nchromium-1234\nchromium-1243\nchromium_headless_shell-1234\nchromium_headless_shell-1243\nffmpeg-1011\n","command":"fc-list | grep -i \"Varela\\|Noto Sans\\|Inter\" | head -10; echo '--- browsers ---'; which chromium chromium-browser google-chrome firefox 2>/dev/null; echo '--- python ---'; python3 -c \"import playwright; print('playwright ok')\" 2>&1 | head -2; echo '--- node ---'; ls ~/.cache/ms-playwright 2>/dev/null | head","duration":"1.2s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"17.8s","content":[{"type":"reasoning","text":"Chromium headless available. Could screenshot and inspect using read image. Let's create high-quality HTML 1600x1000? The screenshot 1920x1200; user likely runs in browser. Make responsive-ish at full viewport, min-width 1200, height 100vh. Use CSS grid. We'll aim 1600x1000 screenshot. Should we include full Knead top bar? Yes to situate in new BOS DE, matching screenshot. Could include 2 apps? No, breadcode full window under top bar. Maybe keep narrow left nav rail from bos-settings style and make breadcode's own window. The screenshot's design language: flat dark surfaces, accent blue rounded cards. We'll use Varela Round fallback; maybe install? no need. Check fonts maybe \"Varela Round\" absent. Use \"Nunito Sans\" not installed. Use CSS font stack: 'Varela Round', 'Noto Sans', system-ui, sans-serif. Chromium local Noto Sans generic works? It might use Noto Sans. Fine.\n\nLet's craft HTML carefully. Structure:\n\n<body>\n<div class=\"desktop\">\n  <header class=\"bar\">\n    <div class=\"bar-left\">\n      <button class=\"ws\">1</button><button class=\"ws\">2</button><button class=\"ws active\">3</button>\n      <button class=\"bar-icon search\">svg</button>\n    </div>\n    <div class=\"bar-center\">\n      <span class=\"clock\">01:27</span>\n      <span class=\"date\">Sun 27 Dec</span>\n      <span class=\"moon-icon\">moon svg</span>\n      <span class=\"badge\">1</span>\n    </div>\n    <div class=\"bar-right\">\n      lightning, sliders? 2% RAM 29%, bluetooth, wifi, 97% AC, controls icon\n    </div>\n  </header>\n  <main class=\"app\">\n    <!-- rail -->\n    <nav class=\"rail\">\n      <div class=\"brand\">bc</div>? Mayb...","duration":"15.6s"},{"type":"tool","name":"shell","status":"completed","output":"Switched to a new branch 'feature/ui-mockup'\n","command":"cd ~/Projects/\"Bread Ecosystem\"/breadcode && git checkout -b feature/ui-mockup","duration":"759ms"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"4.1s","content":[{"type":"reasoning","text":"Now write mockup.html. Let's be detailed with CSS. Need make visual nice.\n\nFont: Use 'Varela Round' if installed? Not. We can embed Google font? offline no. Could use Noto Sans local. Font stack: 'Varela Round', 'Noto Sans', 'DejaVu Sans', sans-serif. Noto Sans available probably via /usr/share/fonts/noto/NotoSans-Regular.ttf. It will render. Screenshot font looks like Varela Round slightly rounded. Could try to find a rounded font installed like Quicksand/Nunito? Check fc-list search \"Round|Nunito|Quicksand|Comfortaa\". Let's do quick maybe before writing.","duration":"1.3s"},{"type":"tool","name":"shell","status":"completed","output":"Noto Sans\nNoto Sans,Noto Sans Black\nNoto Sans,Noto Sans Light\nNoto Sans,Noto Sans Medium\nNoto Sans,Noto Sans Thin\nVarela Round\n","command":"fc-list : family | grep -iE \"round|nunito|quicksand|comfortaa|varela|ubuntu|noto sans$|noto sans,\" | sort -u | head -20","duration":"700ms"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"69.4s","content":[{"type":"reasoning","text":"Varela Round installed! Great. Use it.\n\nNow build HTML. Let's carefully design SVG icons. We'll define symbols:\n\ni-search: circle cx11 cy11 r7; line 16.5 16.5 21 21\ni-wifi: paths arcs\ni-bt: bluetooth\ni-moon: path\ni-bolt: polygon\ni-sliders: three lines with circles? settings icon\ni-chat: rounded message\ni-folder\ni-diff: maybe branch icon\ni-terminal: chevron + line\ni-settings: gear\ni-plus\ni-file: document\ni-check\ni-circle\ni-arrow-up\ni-arrow-right\ni-chevron-right\ni-more: three dots\ni-panel: sidebar icon\ni-clock\ni-spark: sparkle for assistant\ni-shield maybe\ni-x\ni-attach\ni-code\n\nTop bar:\nleft workspace buttons. active 3 light blue rounded 12, ink dark.\ncenter: time 01:27, date Sun 27 Dec, moon icon, badge 1.\nright: bolt icon + sliders? screenshot has lightning, gear-ish + \"2% RAM 29%\", bluetooth, wifi, \"97% AC\", settings. We'll match.\n\nRail:\nbrand mark? Screenshot's rail has no brand, starts Home; but breadcode maybe top blank then Sessions etc. Put a small brand tile maybe \">/_\" code mark in accent? Better rail matches settings: vertical nav items starting at top 24px, each icon in 40px and label. Active has background #1b2022 rounded 12 and accent icon/label white. items: Sessions (chat), Projects (folder), Changes (diff), Terminal (terminal), Settings (sliders? use gear). At bottom maybe a round blue avatar \"B\" not needed. Could add help icon.\n\nSessions sidebar:\nheader row \"breadcode\" h1 22px maybe with small subtitle \"OpenCode frontend\"? Screenshot content title ~30. In sidebar app title 20. Plus new session accent pill button? Use full-width \"New session\" accent button w...","duration":"65.4s"},{"type":"tool","name":"write","status":"completed","output":"Created file successfully: Projects/Bread Ecosystem/breadcode/mockup.html","path":"/home/breadway/Projects/Bread Ecosystem/breadcode/mockup.html","summary":"Wrote 1,463 lines (40 KB)","duration":"56.0s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"4.2s","content":[{"type":"reasoning","text":"Now render screenshot with chromium at 1920x1200. Use file URL escaped spaces. Then inspect.","duration":"575ms"},{"type":"tool","name":"shell","status":"completed","output":"/usr/lib/chromium/chromium: error while loading shared libraries: libsimdutf.so.36: cannot open shared object file: No such file or directory\nls: cannot access '/tmp/opencode/breadcode-mockup.png': No such file or directory\nExit code: 2","command":"cd /tmp/opencode && chromium --headless=new --no-sandbox --disable-gpu --hide-scrollbars --screenshot=/tmp/opencode/breadcode-mockup.png --window-size=1920,1200 \"file:///home/breadway/Projects/Bread%20Ecosystem/breadcode/mockup.html\" 2>&1 | tail -3; ls -lh /tmp/opencode/breadcode-mockup.png","duration":"1.4s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"4.1s","content":[{"type":"reasoning","text":"Chromium missing library? Maybe use playwright chromium in cache. Find binary.","duration":"606ms"},{"type":"tool","name":"shell","status":"completed","output":"/home/breadway/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome\n/home/breadway/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome\nchrome_100_percent.pak\nchrome_200_percent.pak\nchrome_crashpad_handler\nchrome-sandbox\nchromium\nicudtl.dat\nlibEGL.so\nlibGLESv2.so\nlibqt6_shim.so\nlibvk_swiftshader.so\n/usr/lib/libsimdutf.so\n/usr/lib/libsimdutf.so.37\n/usr/lib/libsimdutf.so.37.0.0\n","command":"find ~/.cache/ms-playwright -maxdepth 3 -type f \\( -name chrome -o -name headless_shell \\) 2>/dev/null | head; ls /usr/lib/chromium 2>/dev/null | head; find /usr -name 'libsimdutf*' 2>/dev/null | head","duration":"1.9s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"4.5s","content":[{"type":"reasoning","text":"Use playwright chromium binary.","duration":"594ms"},{"type":"tool","name":"shell","status":"completed","output":"[3572383:3572391:1227/013000.214896:ERROR:base/nix/mime_util_xdg.cc:139] Invalid mime.cache file does not contain null prior to ALIAS_LIST_OFFSET=44\n[3572429:3572437:1227/013000.338081:ERROR:base/nix/mime_util_xdg.cc:139] Invalid mime.cache file does not contain null prior to ALIAS_LIST_OFFSET=44\n205796 bytes written to file /tmp/opencode/breadcode-mockup.png\n-rw-r--r-- 1 breadway breadway 201K Dec 27 01:30 /tmp/opencode/breadcode-mockup.png\n","command":"cd /tmp/opencode && ~/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --screenshot=/tmp/opencode/breadcode-mockup.png --window-size=1920,1200 \"file:///home/breadway/Projects/Bread%20Ecosystem/breadcode/mockup.html\" 2>&1 | tail -3; ls -lh /tmp/opencode/breadcode-mockup.png","duration":"2.1s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"3.2s","content":[{"type":"tool","name":"read","status":"completed","output":"Image read successfully","path":"/tmp/opencode/breadcode-mockup.png","summary":"Read file","duration":"636ms"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"11.1s","content":[{"type":"reasoning","text":"The screenshot looks good but there is an issue in diff card: because CSS class `.add` applies green color and background, but in HTML inside `<pre>` some lines have nested span class kw; looks okay. However I see `<nav class=\"rail\">...</nav>` has `...` maybe rendered `...` fine. Wait the mockup looks slightly small text due 1920 screenshot but original screenshot also similar. The rail brand icon is my CSS diagonal stripe design; looks like a weird slanted circle? It rendered as rounded square with diagonal band, maybe resembles \"bread\"? Hmm actual brand icon in screenshot not present (app rail starts with home). I could improve brand icon to a code glyph instead of odd diagonal. In screenshot, it looked like a light blue rounded square with diagonal slash? Actually my CSS produces weird diagonal; let me replace with actual SVG code icon inside accent square, more legible. Also top bar in screenshot had 3 workspaces 1 2 3 and activated 3; ours has active \"3\" though image top left says 3 with small tick? fine. Sidebar maybe the session name \"Design the breadcode mockup\" matches user request, good. There is huge empty space in conversation between permission card and composer, because chat content short; that's fine but could add final assistant message or maybe \"The mockup is ready\" below permission to fill; but permission pending means work in progress, so empty space is natural. However in actual breadcode, maybe show composer at bottom; yes. Could maybe increase stream content or at 1200 height empty space is ~220px; acceptable. The right panel Todos: \"Match the Knead...","duration":"6.9s"},{"type":"tool","name":"edit","status":"completed","output":"Edited Projects/Bread Ecosystem/breadcode/mockup.html (1 replacement)","path":"/home/breadway/Projects/Bread Ecosystem/breadcode/mockup.html","summary":"Edited file","duration":"2.4s"},{"type":"tool","name":"edit","status":"completed","output":"Edited Projects/Bread Ecosystem/breadcode/mockup.html (1 replacement)","path":"/home/breadway/Projects/Bread Ecosystem/breadcode/mockup.html","summary":"Edited file","duration":"1.8s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"6.1s","content":[{"type":"reasoning","text":"Re-render check top-left crop maybe.","duration":"838ms"},{"type":"tool","name":"shell","status":"completed","output":"-rw-r--r-- 1 breadway breadway 203K Dec 27 01:30 /tmp/opencode/breadcode-mockup.png\n","command":"cd /tmp/opencode && ~/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --screenshot=/tmp/opencode/breadcode-mockup.png --window-size=1920,1200 \"file:///home/breadway/Projects/Bread%20Ecosystem/breadcode/mockup.html\" >/dev/null 2>&1; ls -lh /tmp/opencode/breadcode-mockup.png","duration":"2.6s"},{"type":"tool","name":"shell","status":"completed","output":"## feature/ui-mockup\n?? mockup.html\n","command":"cd ~/Projects/\"Bread Ecosystem\"/breadcode && git status --short --branch && grep -n \"-\" mockup.html || true","duration":"764ms"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"9.7s","content":[{"type":"reasoning","text":"Let's quickly inspect updated image maybe top-left only not necessary, but good to ensure brand tile. Could read image again maybe same; I'll trust. Commit, push, PR merge. Should we add mockup to README? maybe link not necessary. Commit message \"docs: add breadcode HTML mockup\". Use no AI attribution, no em dash. Then push origin/forgejo branch, open PR, merge, sync, delete. Use shell. Ensure `gh pr merge` no issues. Let's do.","duration":"1.3s"},{"type":"tool","name":"shell","status":"completed","output":"[feature/ui-mockup 06d48eb] docs: add breadcode HTML mockup\n 1 file changed, 1463 insertions(+)\n create mode 100644 mockup.html\n * [new branch]      feature/ui-mockup -> feature/ui-mockup\nbranch 'feature/ui-mockup' set up to track 'origin/feature/ui-mockup'.\nTo https://git.breadway.dev/Breadway/breadcode.git\n * [new branch]      feature/ui-mockup -> feature/ui-mockup\n{\"headRefName\":\"feature/ui-mockup\",\"number\":2,\"state\":\"OPEN\",\"title\":\"docs: add breadcode HTML mockup\"}\n","command":"cd ~/Projects/\"Bread Ecosystem\"/breadcode && git add mockup.html && git commit -m \"docs: add breadcode HTML mockup\" && git push -u origin feature/ui-mockup 2>&1 | tail -2 && git push forgejo feature/ui-mockup 2>&1 | tail -2 && gh pr create --title \"docs: add breadcode HTML mockup\" --body \"Adds a self-contained HTML mockup of the breadcode app following the Knead app design language.\" >/dev/null 2>&1; gh pr list --json number,title,state,headRefName --jq '.[0]'","duration":"6.8s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"13.4s","content":[{"type":"reasoning","text":"Wait mockup file 1463 lines? I wrote around 900? Fine. Merge PR and sync main.","duration":"951ms"},{"type":"tool","name":"shell","status":"completed","output":"Switched to branch 'main'\nYour branch is up to date with 'origin/main'.\n 1 file changed, 1463 insertions(+)\n create mode 100644 mockup.html\nTo https://git.breadway.dev/Breadway/breadcode.git\n   339cf96..19057cf  main -> main\nDeleted branch feature/ui-mockup (was 06d48eb).\n - [deleted]         feature/ui-mockup\n - [deleted]         feature/ui-mockup\n19057cf Merge pull request #2 from Breadway/feature/ui-mockup\n06d48eb docs: add breadcode HTML mockup\n339cf96 Merge pull request #1 from Breadway/feature/design-brief\norigin: 19057cf2f8ab0445f486209cae9c41ac5eb007cc\nforgejo: 19057cf2f8ab0445f486209cae9c41ac5eb007cc\n-rw-r--r-- 1 breadway breadway 41K Dec 27 01:30 mockup.html\n","command":"cd ~/Projects/\"Bread Ecosystem\"/breadcode && gh pr merge 2 --merge >/dev/null 2>&1; git checkout main && git pull --ff-only origin main 2>&1 | tail -2 && git push forgejo main 2>&1 | tail -2; git branch -d feature/ui-mockup; git push origin --delete feature/ui-mockup 2>&1 | tail -1; git push forgejo --delete feature/ui-mockup 2>&1 | tail -1; git log --oneline -3; echo \"origin: $(git rev-parse origin/main)\"; echo \"forgejo: $(git rev-parse forgejo/main 2>/dev/null || git ls-remote forgejo main | cut -f1)\"; ls -lh mockup.html","duration":"10.8s"}]},{"role":"assistant","model":"DeepSeek V4.1 Flash 1214","provider":"OpenCode Go","agent":"build","duration":"3.2s","content":[{"type":"text","text":"Added the mockup at `~/Projects/Bread Ecosystem/breadcode/mockup.html`.\n\nIt follows the Knead ported app design from your screenshot:\n\n- Knead top bar with workspaces, clock, notifications and system stats\n- Narrow icon rail, session sidebar, conversation stream and right-hand context panel\n- Fixed dark BOS palette with light blue active states and Varela Round typography\n- OpenCode session flow with tool calls, file changes, permission prompt and composer\n- Light interactions for switching sessions, rail items and changed files\n- Self-contained HTML with no external dependencies\n\nOpen it in a browser:\n\n```sh\nxdg-open ~/Projects/\"Bread Ecosystem\"/breadcode/mockup.html\n```\n\nCommitted via PR #2, and `main` is synced on both origin and forgejo. A rendered preview is also at `/tmp/opencode/breadcode-mockup.png`."}]}],"mcp":[{"name":"aegis","status":"Connected"},{"name":"breadboard","status":"Connected"},{"name":"bridge-designer","status":"Connected"},{"name":"cloudflare","status":"Sign in"},{"name":"desktop-control","status":"Connected"},{"name":"forgejo","status":"Connected"},{"name":"hestia","status":"Connected"},{"name":"klipper-mcp","status":"Connected"},{"name":"rea","status":"Connected"}],"usage":[{"name":"ChatGPT","cooling":"Cooling down until 3:24 AM GMT+8 (credential_quota)","windows":[{"label":"5h","left":0,"reset":"Resets 3:24 AM GMT+8 · reset 1h 54m"},{"label":"Weekly","left":69,"reset":"Resets Jan 2, 5:19 PM GMT+8 · reset 6d 15h"}]},{"name":"Claude","cooling":"Cooling down until 2:00 AM GMT+8 (credential_quota)","windows":[{"label":"5h","left":0,"reset":"Resets 2:00 AM GMT+8 · reset 29m"},{"label":"Weekly","left":31,"reset":"Resets Dec 29, 3:00 PM GMT+8 · reset 2d 13h"}]},{"name":"Antigravity","windows":[{"label":"Weekly","left":48,"reset":"Resets Dec 28, 9:00 AM GMT+8 · reset 1d 7h"}]}]}</script>
 <script>
-  // Lightweight mockup interactions: switch active session, rail item and changed file.
-  document.querySelectorAll(".session").forEach((el) => {
-    el.addEventListener("click", (e) => {
-      e.preventDefault();
-      document.querySelectorAll(".session").forEach((s) => s.classList.remove("active"));
-      el.classList.add("active");
-      const title = el.querySelector(".session-name")?.textContent ?? "";
-      document.querySelector(".chat-title").textContent = title;
+(function () {
+  "use strict";
+
+  const DATA = JSON.parse(document.getElementById("session-data").textContent);
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  const MODELS = [
+    { model: "DeepSeek V4.1 Flash 1214", provider: "OpenCode Go" },
+    { model: "Claude Opus 5.6", provider: "CLIProxy" },
+    { model: "Claude Sonnet 5.6", provider: "CLIProxy" },
+    { model: "Muse Ember 1.1", provider: "OpenCode Go" },
+    { model: "Claude Haiku 5.5", provider: "CLIProxy" },
+  ];
+  const AGENTS = ["build", "plan"];
+  const PERM_MODES = ["ask", "allow", "deny"];
+
+  const state = {
+    sessions: DATA.sessions.map((s) => ({ ...s, permissionMode: "ask", filesChanged: 3 })),
+    openTabs: DATA.openTabs.slice(),
+    activeId: DATA.activeId,
+    messages: {},
+    busy: false,
+    showThoughts: false,
+    expandTools: false,
+    showEarlier: {},
+    attachments: [],
+    expandedToolKeys: {},
+    settingsTab: "session",
+    search: "",
+    currentTurn: null,
+    localSeq: 1000,
+    todos: [
+      { text: "Import real OpenCode session data", state: "done" },
+      { text: "Keep CLI context, MCP and usage panels visible", state: "done" },
+      { text: "Make tabs, composer and commands interactive", state: "active" },
+      { text: "Check the layout at 1920x1200", state: "todo" },
+    ],
+  };
+
+  // Real session data for the active session; other tabs get a preview from imported metadata.
+  state.messages[DATA.activeId] = JSON.parse(JSON.stringify(DATA.activeMessages));
+
+  const sessionById = (id) => state.sessions.find((s) => s.id === id);
+  const activeSession = () => sessionById(state.activeId) || state.sessions[0];
+  const activeMessages = () => state.messages[state.activeId] || [];
+
+  function ensureMessages(session) {
+    if (!state.messages[session.id]) {
+      state.messages[session.id] = [
+        { role: "user", text: session.prompt || "(Empty session)" },
+        { role: "preview", text: session.id },
+      ];
+    }
+    return state.messages[session.id];
+  }
+
+  function fmt(n) {
+    if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+    if (n >= 1000) return (n / 1000).toFixed(1) + "K";
+    return String(n);
+  }
+
+  function pctFor(session) {
+    if (!session.context) return 0;
+    return Math.max(1, Math.min(99, Math.round(session.context / 1000000 * 100)));
+  }
+
+  function toast(text) {
+    const box = $("#toasts");
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = text;
+    box.appendChild(el);
+    setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .2s"; }, 2200);
+    setTimeout(() => el.remove(), 2500);
+  }
+
+  function copyText(text, okMessage) {
+    const done = () => toast(okMessage || "Copied");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    } else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); done(); } catch (_) { toast("Copy failed"); }
+    ta.remove();
+  }
+
+  // ---------- Markdown (small, safe renderer) ----------
+  function md(text) {
+    const src = String(text ?? "").replace(/\r\n/g, "\n");
+    const blocks = src.split(/```/);
+    let out = "";
+    blocks.forEach((block, i) => {
+      if (i % 2 === 1) {
+        const firstBreak = block.indexOf("\n");
+        let lang = "", code = block;
+        if (firstBreak !== -1) { lang = block.slice(0, firstBreak).trim(); code = block.slice(firstBreak + 1); }
+        out += `<pre><code>${esc(code.replace(/\n$/, ""))}</code></pre>`;
+      } else {
+        const lines = block.split("\n");
+        let para = [], list = [];
+        const flushPara = () => { if (para.length) { out += `<p>${inline(para.join("\n")).replace(/\n/g, "<br>")}</p>`; para = []; } };
+        const flushList = () => { if (list.length) { out += `<ul>${list.map((li) => `<li>${inline(li)}</li>`).join("")}</ul>`; list = []; } };
+        for (const raw of lines) {
+          const line = raw.trimEnd();
+          if (!line.trim()) { flushPara(); flushList(); continue; }
+          const m = line.match(/^\s*[-*]\s+(.*)$/);
+          if (m) { flushPara(); list.push(m[1]); continue; }
+          flushList();
+          para.push(line);
+        }
+        flushPara(); flushList();
+      }
     });
-  });
-  document.querySelectorAll(".rail-item").forEach((el) => {
-    el.addEventListener("click", () => {
-      document.querySelectorAll(".rail-item").forEach((i) => i.classList.remove("active"));
-      el.classList.add("active");
+    return out;
+  }
+  function inline(s) {
+    let t = esc(s);
+    t = t.replace(/`([^`]+)`/g, "<code>$1</code>");
+    t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    return t;
+  }
+
+  // ---------- Tabs ----------
+  function renderTabs() {
+    const wrap = $("#tabs");
+    wrap.innerHTML = state.openTabs.map((id) => {
+      const s = sessionById(id);
+      if (!s) return "";
+      const active = id === state.activeId;
+      return `<button class="tab ${active ? "active" : ""}" data-tab-id="${esc(id)}" role="tab" aria-selected="${active}" title="${esc(s.title)}">
+        <span class="status-dot ${active ? "accent" : ""}"></span>
+        <span class="tab-label">${esc(s.title || "New session")}</span>
+        <span class="tab-close" data-close-tab="${esc(id)}" title="Close tab"><svg class="icon"><use href="#i-x"/></svg></span>
+      </button>`;
+    }).join("") + `<button class="tab-add" id="tabAddBtn" title="New session"><svg class="icon sm"><use href="#i-plus"/></svg></button>`;
+
+    $$(".tab", wrap).forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const close = e.target.closest("[data-close-tab]");
+        if (close) { e.stopPropagation(); closeTab(close.dataset.closeTab); return; }
+        selectSession(btn.dataset.tabId);
+      });
     });
-  });
-  document.querySelectorAll(".file-row").forEach((el) => {
-    el.addEventListener("click", () => {
-      document.querySelectorAll(".file-row").forEach((f) => f.classList.remove("active"));
-      el.classList.add("active");
+    $("#tabAddBtn").addEventListener("click", newSession);
+  }
+
+  function renderSidebar() {
+    const list = $("#sessionList");
+    const q = state.search.trim().toLowerCase();
+    $("#sessionCount").textContent = String(state.sessions.length);
+    const matches = state.sessions.filter((s) => {
+      if (!q) return true;
+      return [s.title, s.prompt, s.model, s.provider, s.directory, s.agent].some((v) => (v || "").toLowerCase().includes(q));
     });
-  });
+    const openIds = state.openTabs.filter((id) => matches.some((s) => s.id === id));
+    const rest = matches.filter((s) => !state.openTabs.includes(s.id));
+    let html = "";
+    if (!matches.length) {
+      html = `<div class="session empty-result">No sessions match "${esc(state.search)}"</div>`;
+    } else {
+      if (openIds.length) {
+        html += `<div class="side-label">Open <span>${openIds.length}</span></div>`;
+        html += openIds.map((id) => sessionItemHtml(sessionById(id))).join("");
+      }
+      if (rest.length) {
+        html += `<div class="side-label">Recent <span>${rest.length}</span></div>`;
+        html += rest.slice(0, q ? 30 : 12).map(sessionItemHtml).join("");
+      }
+    }
+    list.innerHTML = html;
+    $$(".session", list).forEach((btn) => btn.addEventListener("click", () => selectSession(btn.dataset.sessionId)));
+  }
+
+  function sessionItemHtml(s) {
+    const active = s.id === state.activeId;
+    const dir = (s.directory || "").split("/").filter(Boolean).slice(-1)[0] || "workspace";
+    return `<button class="session ${active ? "active" : ""}" data-session-id="${esc(s.id)}">
+      <div class="session-top">
+        <span class="status-dot ${active ? "accent" : ""}"></span>
+        <span class="session-name">${esc(s.title || "New session")}</span>
+        <span class="session-time">${esc(s.updated || "")}</span>
+      </div>
+      <div class="session-sub">${esc(dir)} · ${esc(s.model)}</div>
+    </button>`;
+  }
+
+  function selectSession(id) {
+    if (!sessionById(id)) return;
+    if (!state.openTabs.includes(id)) state.openTabs.push(id);
+    state.activeId = id;
+    state.busy = false;
+    state.currentTurn = null;
+    ensureMessages(sessionById(id));
+    renderAll();
+    requestAnimationFrame(() => { const st = $("#stream"); st.scrollTop = st.scrollHeight; });
+  }
+
+  function closeTab(id) {
+    if (state.openTabs.length <= 1) { toast("Keep at least one tab open"); return; }
+    const idx = state.openTabs.indexOf(id);
+    state.openTabs = state.openTabs.filter((x) => x !== id);
+    if (state.activeId === id) {
+      const nextId = state.openTabs[Math.max(0, idx - 1)];
+      state.activeId = nextId;
+      ensureMessages(sessionById(nextId));
+    }
+    renderAll();
+  }
+
+  function newSession() {
+    state.localSeq += 1;
+    const id = "ses_local_" + state.localSeq;
+    const cur = activeSession();
+    const session = {
+      id,
+      title: "New session",
+      directory: "/home/breadway/Projects/Bread Ecosystem/breadcode",
+      agent: cur.agent || "build",
+      model: cur.model,
+      provider: cur.provider,
+      context: 0,
+      contextPct: 0,
+      updated: "now",
+      prompt: "",
+      opened: true,
+      messages_count: 0,
+      permissionMode: "ask",
+      filesChanged: 0,
+    };
+    state.sessions.unshift(session);
+    state.openTabs.push(id);
+    state.messages[id] = [];
+    state.activeId = id;
+    state.busy = false;
+    renderAll();
+    $("#prompt").focus();
+    toast("New session created");
+  }
+
+  // ---------- Stream ----------
+  function toolIcon(name) {
+    if (name === "shell") return "i-terminal";
+    if (name === "write" || name === "edit") return "i-pen";
+    if (name === "read") return "i-search";
+    return "i-code";
+  }
+
+  function toolTitle(t) {
+    if (t.name === "shell") return "shell";
+    if (t.name === "write") return "write";
+    if (t.name === "edit") return "edit";
+    if (t.name === "read") return "read";
+    return t.name || "tool";
+  }
+
+  function toolSub(t) {
+    if (t.name === "shell") return (t.command || "").replace(/\s+/g, " ").slice(0, 160);
+    if (t.path) {
+      const parts = t.path.split("/");
+      const base = parts.pop();
+      return base + (t.summary ? " · " + t.summary : "");
+    }
+    return t.summary || "";
+  }
+
+  function statusMeta(status) {
+    if (status === "awaiting") return { label: "asks", cls: "awaiting", icon: "i-shield" };
+    if (status === "denied") return { label: "denied", cls: "denied", icon: "i-x" };
+    if (status === "running") return { label: "running", cls: "running", icon: "i-activity" };
+    return { label: "done", cls: "", icon: "i-check" };
+  }
+
+  function renderToolCard(session, msgIdx, contentIdx, tool, defaultExpanded) {
+    const sm = statusMeta(tool.status || "completed");
+    const key = `${session.id}:${msgIdx}:${contentIdx}`;
+    const expanded = state.expandedToolKeys[key] !== undefined ? state.expandedToolKeys[key] : defaultExpanded;
+    let body = "";
+    if (tool.name === "shell") {
+      body += `<div class="command"><span class="prompt">$</span>${esc(tool.command || "")}</div>`;
+      if (tool.status === "awaiting") {
+        body += `<div class="permission">
+          <div class="permission-title"><svg class="icon"><use href="#i-shield"/></svg>Run a command?</div>
+          <div style="color: #7f9aac; font-size: 10px;">breadcode needs permission before running this shell tool.</div>
+          <div class="permission-actions">
+            <button class="btn btn-primary" data-perm="once" data-sid="${esc(session.id)}" data-midx="${msgIdx}" data-cidx="${contentIdx}">Allow once <kbd>Enter</kbd></button>
+            <button class="btn btn-secondary" data-perm="always" data-sid="${esc(session.id)}" data-midx="${msgIdx}" data-cidx="${contentIdx}">Always allow</button>
+            <button class="btn btn-ghost" data-perm="deny" data-sid="${esc(session.id)}" data-midx="${msgIdx}" data-cidx="${contentIdx}">Deny</button>
+          </div>
+        </div>`;
+      }
+      if (tool.output) body += `<pre class="tool-output">${esc(tool.output)}</pre>`;
+    } else {
+      if (tool.path) body += `<div class="tool-summary"><span style="font-family: var(--mono); color: #9eb1ba;">${esc(tool.path)}</span>${tool.summary ? ` · ${esc(tool.summary)}` : ""}</div>`;
+      else if (tool.summary) body += `<div class="tool-summary">${esc(tool.summary)}</div>`;
+      if (tool.output) body += `<pre class="tool-output">${esc(tool.output)}</pre>`;
+    }
+    const hasDetails = body.trim().length > 0;
+    return `<div class="tool-card ${expanded && hasDetails ? "expanded" : ""}" data-tool-key="${esc(key)}">
+      <div class="tool-head" data-tool-toggle="${esc(key)}">
+        <div class="tool-icon"><svg class="icon"><use href="#${toolIcon(tool.name)}"/></svg></div>
+        <div class="tool-main">
+          <div class="tool-title">${esc(toolTitle(tool))}</div>
+          <div class="tool-sub">${esc(toolSub(tool))}</div>
+        </div>
+        <div class="tool-status ${sm.cls}"><svg class="icon"><use href="#${sm.icon}"/></svg>${sm.label}</div>
+        ${tool.duration ? `<span class="tool-time">${esc(tool.duration)}</span>` : ""}
+        <span class="tool-chev"><svg class="icon xs"><use href="#i-chevron"/></svg></span>
+      </div>
+      <div class="tool-details">${body}</div>
+    </div>`;
+  }
+
+  function renderAssistantMessage(session, msg, msgIdx, assistantIdx, assistantCount) {
+    const isRecent = assistantIdx >= assistantCount - 3;
+    let html = `<div class="assistant">
+      <div class="assistant-mark"><svg class="icon"><use href="#i-code"/></svg></div>
+      <div class="assistant-body">
+        <div class="assistant-name">breadcode <span>${assistantIdx === assistantCount - 1 ? "just now" : ""}</span></div>`;
+    let pending = false;
+    (msg.content || []).forEach((c, cIdx) => {
+      if (c.type === "reasoning") {
+        const open = state.showThoughts ? "open" : "";
+        html += `<details class="thought" ${open}>
+          <summary><span class="chev"><svg class="icon xs"><use href="#i-chevron"/></svg></span><svg class="icon spark"><use href="#i-spark"/></svg>Thought ${c.duration ? `<em>· ${esc(c.duration)}</em>` : ""}</summary>
+          <div class="thought-body">${esc(c.text || "")}</div>
+        </details>`;
+      } else if (c.type === "tool") {
+        if (c.status === "awaiting") pending = true;
+        const defaultExpanded = c.status === "awaiting" ? true : (state.expandTools || (assistantIdx >= assistantCount - 3 && (c.name === "shell" || c.name === "write")));
+        html += renderToolCard(session, msgIdx, cIdx, c, defaultExpanded);
+      } else if (c.type === "text") {
+        html += `<div class="md">${md(c.text || "")}</div>`;
+      }
+    });
+    if (assistantIdx === assistantCount - 1) {
+      const model = session.model || "Default model";
+      const provider = session.provider || "OpenCode";
+      const duration = session.id === DATA.activeId && !msg.live ? "2m 47s" : (msg.duration || "just now");
+      const speed = session.id === DATA.activeId && !msg.live ? "216.1 tok/s" : "";
+      html += `<div class="assistant-footer"><b>${esc(session.agent || "build")}</b><span class="sep">·</span><b>${esc(model)}</b><span class="sep">·</span><span>${esc(duration)}</span>${speed ? `<span class="sep">·</span><span>${esc(speed)}</span>` : ""}<span class="sep">·</span><span>${esc(provider)}</span></div>`;
+    }
+    html += `</div></div>`;
+    return html;
+  }
+
+  function renderPreviewAssistant(session) {
+    return `<div class="assistant">
+      <div class="assistant-mark"><svg class="icon"><use href="#i-code"/></svg></div>
+      <div class="assistant-body">
+        <div class="assistant-name">breadcode <span>imported preview</span></div>
+        <div class="preview-card">
+          <b>${esc(session.title || "Session")}</b><br>
+          Imported from OpenCode session <span style="font-family: var(--mono); color: #9fb4bd;">${esc(session.id)}</span>.
+          <div style="margin-top: 6px;">${esc(session.directory || "")} · ${esc(session.messages_count || 0)} messages · updated ${esc(session.updated || "")}.</div>
+          <div class="preview-meta">
+            <span class="meta-chip">${esc(session.agent || "build")}</span>
+            <span class="meta-chip">${esc(session.model)}</span>
+            <span class="meta-chip">${esc(session.provider)}</span>
+            <span class="meta-chip">${esc(fmt(session.context || 0))} ctx</span>
+          </div>
+        </div>
+        <div class="assistant-footer"><b>${esc(session.agent || "build")}</b><span class="sep">·</span><b>${esc(session.model)}</b><span class="sep">·</span><span>${esc(session.provider)}</span></div>
+      </div>
+    </div>`;
+  }
+
+  function renderStream() {
+    const session = activeSession();
+    const inner = $("#streamInner");
+    if (!session) { inner.innerHTML = ""; return; }
+    const msgs = ensureMessages(session);
+
+    // Empty state
+    if (!msgs.length) {
+      inner.innerHTML = `<div class="empty-state">
+        <div class="brand-tile"><svg class="icon"><use href="#i-code"/></svg></div>
+        <h2>What are we building?</h2>
+        <p>Start a session in ${esc(session.directory)}. Use <code>@</code> for files, drag files in, or ask for a plan.</p>
+        <div class="quick-prompts">
+          <button class="quick-prompt" data-quick="Explain the structure of this project">Explain this project</button>
+          <button class="quick-prompt" data-quick="Review the current changes and suggest fixes">Review changes</button>
+          <button class="quick-prompt" data-quick="Run the tests and summarise any failures">Run tests</button>
+        </div>
+      </div>`;
+      $$(".quick-prompt", inner).forEach((b) => b.addEventListener("click", () => {
+        $("#prompt").value = b.dataset.quick;
+        $("#prompt").focus();
+        resizePrompt();
+      }));
+      return;
+    }
+
+    const assistantIdxs = [];
+    msgs.forEach((m, i) => { if (m.role === "assistant") assistantIdxs.push(i); });
+    const assistantCount = assistantIdxs.length;
+    const showEarlier = !!state.showEarlier[session.id];
+    const hideBefore = assistantCount > 4 ? assistantIdxs[assistantCount - 4] : -1;
+
+    let html = "";
+    let earlierHtml = "";
+    let hiddenSteps = 0;
+    let assistantSeen = 0;
+
+    msgs.forEach((m, idx) => {
+      if (m.role === "user") {
+        html += `<div class="user-row"><div class="user-bubble">
+          <div class="msg-meta"><span>You</span><span>${esc(m.time || "01:24")}</span></div>
+          <p>${esc(m.text || "")}</p>
+        </div></div>`;
+        return;
+      }
+      if (m.role === "preview") {
+        html += renderPreviewAssistant(session);
+        return;
+      }
+      const aIdx = assistantSeen++;
+      const assistantHtml = renderAssistantMessage(session, m, idx, aIdx, assistantCount);
+      if (assistantCount > 4 && idx < hideBefore) {
+        earlierHtml += assistantHtml;
+        hiddenSteps += 1;
+      } else {
+        html += assistantHtml;
+      }
+    });
+
+    if (hiddenSteps > 0) {
+      const toggle = `<button class="earlier-toggle" id="earlierToggle">
+        <svg class="icon xs"><use href="#i-chevron"/></svg>
+        ${showEarlier ? "Hide" : "Show"} ${hiddenSteps} earlier step${hiddenSteps > 1 ? "s" : ""}
+      </button>`;
+      html = html.replace(/(<div class="user-row">[\s\S]*?<\/div><\/div>)/, `$1${toggle}<div class="earlier-steps ${showEarlier ? "" : "hidden"}" id="earlierSteps">${earlierHtml}</div>`);
+      if (!html.includes('id="earlierSteps"')) {
+        html = toggle + `<div class="earlier-steps ${showEarlier ? "" : "hidden"}" id="earlierSteps">${earlierHtml}</div>` + html;
+      }
+    }
+
+    inner.innerHTML = html;
+
+    // Bind toggles
+    $$(".tool-head", inner).forEach((head) => {
+      head.addEventListener("click", (e) => {
+        if (e.target.closest("button")) return;
+        const card = head.closest(".tool-card");
+        const key = card.dataset.toolKey;
+        const nowOpen = !card.classList.contains("expanded");
+        card.classList.toggle("expanded", nowOpen);
+        state.expandedToolKeys[key] = nowOpen;
+      });
+    });
+    $$(".tool-card", inner).forEach((card) => {
+      if (card.classList.contains("expanded")) {
+        const key = card.dataset.toolKey;
+        if (state.expandedToolKeys[key] === undefined) state.expandedToolKeys[key] = true;
+      }
+    });
+
+    $$("[data-perm]", inner).forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        resolvePermission(btn.dataset.sid, Number(btn.dataset.midx), Number(btn.dataset.cidx), btn.dataset.perm);
+      });
+    });
+
+    const earlierToggle = $("#earlierToggle", inner);
+    if (earlierToggle) {
+      earlierToggle.addEventListener("click", () => {
+        state.showEarlier[session.id] = !state.showEarlier[session.id];
+        renderStream();
+      });
+    }
+  }
+
+  function renderHeader() {
+    const session = activeSession();
+    if (!session) return;
+    $("#chatTitle").textContent = session.title || "New session";
+    $("#chatId").textContent = session.id;
+    $("#chatPath").textContent = (session.directory || "~/Projects/Bread Ecosystem/breadcode").replace("/home/breadway", "~");
+    $("#chatFiles").textContent = `${session.filesChanged || 0} files changed`;
+    const dot = $("#chatDot");
+    dot.className = "status-dot " + (state.busy ? "accent pulse" : "green");
+    $("#agentLabel").textContent = session.agent || "build";
+    $("#modelLabel").textContent = session.model || "Default model";
+    $("#permLabel").textContent = session.permissionMode || "ask";
+    $("#permChip").classList.toggle("warn", session.permissionMode === "deny");
+    $("#statusAgent").textContent = (session.agent || "build") === "build" ? "Build" : "Plan";
+    $("#statusModel").textContent = session.model || "Default model";
+    $("#statusProvider").textContent = session.provider || "OpenCode";
+    const pct = pctFor(session);
+    $("#statusContext").textContent = `${fmt(session.context || 0)} (${pct}%)`;
+    const sendBtn = $("#sendBtn");
+    sendBtn.classList.toggle("stop", state.busy);
+    sendBtn.title = state.busy ? "Stop agent" : "Send";
+    sendBtn.innerHTML = state.busy
+      ? `<svg class="icon"><use href="#i-stop"/></svg>`
+      : `<svg class="icon"><use href="#i-arrow-up"/></svg>`;
+  }
+
+  function renderInspector() {
+    const session = activeSession();
+    if (!session) return;
+    $("#ctxTokens").textContent = (session.context || 0).toLocaleString("en-US");
+    const pct = pctFor(session);
+    $("#ctxPct").textContent = `${pct}% used`;
+    $("#ctxPctLabel").textContent = `${pct}% used`;
+    $("#ctxBar").style.width = Math.min(100, pct) + "%";
+    $("#metaAgent").textContent = session.agent || "build";
+    $("#metaModel").textContent = session.model || "Default model";
+    $("#metaProvider").textContent = session.provider || "OpenCode";
+    $("#metaSession").textContent = session.id;
+    $("#metaMessages").textContent = String(session.messages_count || (state.messages[session.id] || []).length || 0);
+    $("#metaUpdated").textContent = session.updated || "now";
+    $("#changesCount").textContent = String(session.filesChanged ?? 3);
+    renderMCP();
+    renderUsage();
+    renderTodos();
+  }
+
+  function renderMCP() {
+    const wrap = $("#mcpList");
+    const mcp = DATA.mcp || [];
+    const connected = mcp.filter((m) => m.status === "Connected").length;
+    $("#mcpCount").textContent = `${connected}/${mcp.length} connected`;
+    wrap.innerHTML = mcp.map((m) => {
+      const ok = m.status === "Connected";
+      return `<div class="mcp-row">
+        <span class="status-dot ${ok ? "green" : "yellow"}"></span>
+        <span class="name">${esc(m.name)}</span>
+        <span class="state ${ok ? "ok" : "signin"}">${esc(m.status)}</span>
+      </div>`;
+    }).join("");
+  }
+
+  function renderUsage() {
+    const wrap = $("#usageList");
+    wrap.innerHTML = (DATA.usage || []).map((u) => {
+      const windows = (u.windows || []).map((w) => {
+        const low = w.left <= 10;
+        const pct = Math.max(0, Math.min(100, w.left));
+        return `<div class="usage-window">
+          <div class="usage-window-head"><span>${esc(w.label)}</span><b class="left-pct ${low ? "low" : "ok"}">${w.left}% left</b></div>
+          <div class="usage-bar"><i class="${low ? "low" : ""}" style="width:${pct}%"></i></div>
+          <div class="usage-reset">${esc(w.reset)}</div>
+        </div>`;
+      }).join("");
+      return `<details class="usage-group" open>
+        <summary><span class="chev"><svg class="icon xs"><use href="#i-chevron"/></svg></span>${esc(u.name)}</summary>
+        <div class="usage-body">
+          ${u.cooling ? `<div class="cooling">${esc(u.cooling)}</div>` : ""}
+          ${windows}
+        </div>
+      </details>`;
+    }).join("");
+  }
+
+  function renderTodos() {
+    const counts = { done: 0, active: 0, todo: 0 };
+    state.todos.forEach((t) => counts[t.state]++);
+    $("#todoCount").textContent = `${counts.done} of ${state.todos.length}`;
+    $("#todoList").innerHTML = state.todos.map((t, i) => `<button class="todo ${t.state === "done" ? "done" : t.state === "active" ? "active" : ""}" data-todo="${i}">
+      <span class="box">${t.state === "done" ? `<svg class="icon"><use href="#i-check"/></svg>` : ""}</span>
+      <span>${esc(t.text)}</span>
+    </button>`).join("");
+    $$("#todoList .todo").forEach((b) => b.addEventListener("click", () => {
+      const i = Number(b.dataset.todo);
+      const cur = state.todos[i].state;
+      state.todos[i].state = cur === "done" ? "todo" : "done";
+      renderTodos();
+    }));
+  }
+
+  function renderAttachments() {
+    const wrap = $("#attachments");
+    if (!state.attachments.length) { wrap.innerHTML = ""; return; }
+    wrap.innerHTML = state.attachments.map((name, i) => `<span class="attachment">
+      <svg class="icon"><use href="#i-file"/></svg>${esc(name)}
+      <button data-remove-attachment="${i}" title="Remove"><svg class="icon xs"><use href="#i-x"/></svg></button>
+    </span>`).join("");
+    $$("[data-remove-attachment]", wrap).forEach((b) => b.addEventListener("click", () => {
+      state.attachments.splice(Number(b.dataset.removeAttachment), 1);
+      renderAttachments();
+    }));
+  }
+
+  function renderMenus() {
+    const session = activeSession();
+    if (!session) return;
+    // Agent checkmarks
+    $$("#agentMenu [data-check-agent]").forEach((el) => {
+      el.innerHTML = el.dataset.checkAgent === (session.agent || "build") ? `<svg class="icon xs"><use href="#i-check"/></svg>` : "";
+    });
+    const modelMenu = $("#modelMenu");
+    modelMenu.innerHTML = `<div class="menu-label">Model</div>` + MODELS.map((m) => {
+      const sel = m.model === session.model && m.provider === session.provider;
+      return `<button class="menu-item ${sel ? "selected" : ""}" data-model="${esc(m.model)}" data-provider="${esc(m.provider)}">
+        <span class="menu-main">${esc(m.model)}<small>${esc(m.provider)}</small></span>
+        <span class="check">${sel ? `<svg class="icon xs"><use href="#i-check"/></svg>` : ""}</span>
+      </button>`;
+    }).join("");
+    $$(".menu-item", modelMenu).forEach((btn) => btn.addEventListener("click", () => {
+      const s = activeSession();
+      s.model = btn.dataset.model;
+      s.provider = btn.dataset.provider;
+      closeMenus();
+      renderHeader();
+      renderInspector();
+      renderMenus();
+      renderStream();
+      toast(`Model: ${s.model}`);
+    }));
+    $$("#agentMenu .menu-item").forEach((btn) => btn.addEventListener("click", () => {
+      const s = activeSession();
+      s.agent = btn.dataset.agent;
+      closeMenus();
+      renderHeader();
+      renderInspector();
+      renderMenus();
+      renderStream();
+      toast(`Agent: ${s.agent}`);
+    }));
+  }
+
+  function renderAll() {
+    renderTabs();
+    renderSidebar();
+    renderHeader();
+    renderStream();
+    renderInspector();
+    renderAttachments();
+    renderMenus();
+    if ($("#settingsOverlay").hidden === false) syncSettings();
+  }
+
+  // ---------- Sending and permissions ----------
+  function resizePrompt() {
+    const ta = $("#prompt");
+    ta.style.height = "auto";
+    ta.style.height = Math.min(170, Math.max(40, ta.scrollHeight)) + "px";
+  }
+
+  function sendMessage() {
+    if (state.busy) { interruptTurn(); return; }
+    const ta = $("#prompt");
+    const text = ta.value.trim();
+    if (!text) return;
+    const session = activeSession();
+    const msgs = ensureMessages(session);
+    const now = new Date();
+    const time = now.toTimeString().slice(0, 5);
+    const displayText = text + (state.attachments.length ? "  [attached: " + state.attachments.join(", ") + "]" : "");
+    msgs.push({ role: "user", text: displayText, time });
+    ta.value = "";
+    state.attachments = [];
+    resizePrompt();
+    renderAttachments();
+
+    if (session.title === "New session") {
+      session.title = text.length > 42 ? text.slice(0, 42).trimEnd() + "..." : text;
+    }
+    session.updated = "now";
+    session.messages_count = (session.messages_count || 0) + 1;
+
+    const step = {
+      role: "assistant",
+      model: session.model,
+      provider: session.provider,
+      agent: session.agent,
+      duration: "",
+      content: [
+        { type: "reasoning", text: `The user asked: "${text}". I will inspect the workspace, decide whether a tool is needed, and update the session.`, duration: "620ms" },
+      ],
+    };
+    msgs.push(step);
+    const msgIdx = msgs.length - 1;
+    state.currentTurn = { sessionId: session.id, step, msgIdx, text, timer: null };
+    state.busy = true;
+    state.showEarlier[session.id] = true;
+    renderAll();
+    scrollStreamBottom();
+
+    const cmd = /test/i.test(text) ? "cargo test" : /build/i.test(text) ? "cargo build" : "git status --short && git diff --stat";
+    const outputs = {
+      "cargo test": "running 12 tests\ntest result: ok. 12 passed; 0 failed; 0 ignored",
+      "cargo build": "   Compiling breadcode v0.1.0\n    Finished `dev` profile [unoptimized] target(s) in 4.21s",
+      "git status --short && git diff --stat": "## main...origin/main\n M mockup.html\n 1 file changed, 2 insertions(+), 1 deletion(-)",
+    };
+    const turn = state.currentTurn;
+    turn.timer = setTimeout(() => {
+      if (!state.busy || state.currentTurn !== turn) return;
+      const mode = session.permissionMode || "ask";
+      const status = mode === "ask" ? "awaiting" : mode === "deny" ? "denied" : "completed";
+      step.content.push({
+        type: "tool",
+        name: "shell",
+        command: cmd,
+        status,
+        output: status === "completed" ? outputs[cmd] : status === "denied" ? "Permission denied by user." : "",
+        duration: "340ms",
+      });
+      if (status === "completed") {
+        finishTurn(turn, session, cmd, outputs[cmd]);
+      } else if (status === "denied") {
+        finishDenied(turn, session);
+      } else {
+        renderAll();
+        scrollStreamBottom();
+      }
+    }, 650);
+  }
+
+  function resolvePermission(sid, msgIdx, cIdx, decision) {
+    const session = sessionById(sid);
+    if (!session) return;
+    const msgs = ensureMessages(session);
+    const msg = msgs[msgIdx];
+    if (!msg) return;
+    const tool = (msg.content || [])[cIdx];
+    if (!tool || tool.status !== "awaiting") return;
+    if (decision === "deny") {
+      tool.status = "denied";
+      tool.output = "Permission denied by user.";
+      finishDenied({ sessionId: sid, step: msg, msgIdx, text: "", timer: null }, session);
+      return;
+    }
+    if (decision === "always") session.permissionMode = "allow";
+    tool.status = "completed";
+    const outputs = {
+      "cargo test": "running 12 tests\ntest result: ok. 12 passed; 0 failed; 0 ignored",
+      "cargo build": "   Compiling breadcode v0.1.0\n    Finished `dev` profile [unoptimized] target(s) in 4.21s",
+      "git status --short && git diff --stat": "## main...origin/main\n M mockup.html\n 1 file changed, 2 insertions(+), 1 deletion(-)",
+    };
+    tool.output = outputs[tool.command] || "Command completed.";
+    finishTurn({ sessionId: sid, step: msg, msgIdx, text: "", timer: null }, session, tool.command, tool.output);
+  }
+
+  function finishTurn(turn, session, cmd, output) {
+    if (state.currentTurn && state.currentTurn.timer) clearTimeout(state.currentTurn.timer);
+    if (!state.busy && turn === state.currentTurn) return;
+    // If this is a permission resolution after timeout, busy is still true.
+    const step = turn.step;
+    if (!step.content.some((c) => c.type === "text")) {
+      const prompt = (activeMessages().filter((m) => m.role === "user").slice(-1)[0] || {}).text || "the change";
+      const snippet = prompt.length > 80 ? prompt.slice(0, 80).trimEnd() + "..." : prompt;
+      step.content.push({
+        type: "text",
+        text: `Done. I ran \`${cmd}\` and applied the latest state.\n\n- Requested: ${snippet}\n- Workspace: \`mockup.html\`\n- Output: ${output.split("\n").filter(Boolean).slice(-1)[0] || "completed"}\n\nThis is the local preview, so no real OpenCode request was sent.`,
+      });
+    }
+    step.duration = step.duration || "1.1s";
+    step.live = true;
+    session.context = Math.max(session.context || 0, 0) + 780;
+    session.messages_count = (session.messages_count || 0) + 1;
+    session.updated = "now";
+    state.busy = false;
+    state.currentTurn = null;
+    renderAll();
+    scrollStreamBottom();
+    toast(cmd === "cargo test" ? "Tests completed" : "Turn completed");
+  }
+
+  function finishDenied(turn, session) {
+    if (turn && turn.timer) clearTimeout(state.currentTurn && state.currentTurn.timer);
+    const step = turn.step;
+    step.content.push({ type: "text", text: "The command was denied, so I left the workspace unchanged." });
+    step.duration = "1.1s";
+    step.live = true;
+    state.busy = false;
+    state.currentTurn = null;
+    renderAll();
+    scrollStreamBottom();
+    toast("Command denied");
+  }
+
+  function interruptTurn() {
+    if (!state.busy) return;
+    const turn = state.currentTurn;
+    if (turn && turn.timer) clearTimeout(turn.timer);
+    if (turn && turn.step) {
+      if (!turn.step.content.some((c) => c.type === "text")) {
+        turn.step.content.push({ type: "text", text: "Interrupted." });
+      }
+      turn.step.duration = "interrupted";
+      turn.step.live = true;
+    }
+    state.busy = false;
+    state.currentTurn = null;
+    renderAll();
+    scrollStreamBottom();
+    toast("Agent interrupted");
+  }
+
+  function scrollStreamBottom() {
+    requestAnimationFrame(() => {
+      const st = $("#stream");
+      st.scrollTop = st.scrollHeight;
+    });
+  }
+
+  // ---------- Menus, palette, settings ----------
+  function closeMenus() {
+    $$(".menu").forEach((m) => { m.hidden = true; });
+  }
+  function toggleMenu(menu) {
+    const wasHidden = menu.hidden;
+    closeMenus();
+    menu.hidden = !wasHidden;
+  }
+
+  const COMMANDS = [
+    { label: "New session", hint: "Start a new OpenCode session", shortcut: "Ctrl+N", icon: "i-plus", run: newSession },
+    { label: "Focus session search", hint: "Search imported sessions", shortcut: "Ctrl+K", icon: "i-search", run: () => { $("#sessionSearch").focus(); } },
+    { label: "Toggle sidebar", hint: "Show or hide the session list", shortcut: "Ctrl+B", icon: "i-panel-left", run: toggleSidebar },
+    { label: "Toggle inspector", hint: "Show or hide the right panel", shortcut: "", icon: "i-panel", run: toggleInspector },
+    { label: "Open Changes panel", hint: "Review changed files and todos", shortcut: "", icon: "i-diff", run: () => setInspectorTab("changes") },
+    { label: "Open Context panel", hint: "Context, MCP servers and usage limits", shortcut: "", icon: "i-activity", run: () => setInspectorTab("session") },
+    { label: "Switch to build agent", hint: "Edit files and run commands", shortcut: "", icon: "i-spark", run: () => setAgent("build") },
+    { label: "Switch to plan agent", hint: "Read, reason and plan changes", shortcut: "", icon: "i-spark", run: () => setAgent("plan") },
+    ...MODELS.map((m) => ({ label: `Model: ${m.model}`, hint: m.provider, icon: "i-code", run: () => setModel(m.model, m.provider) })),
+    { label: "Compact context", hint: "Shrink the context window in this preview", icon: "i-eraser", run: compactContext },
+    { label: "Copy session ID", hint: "Copy the active OpenCode session id", icon: "i-copy", run: () => copyText(activeSession().id, "Session ID copied") },
+    { label: "Copy last reply", hint: "Copy the last assistant text", icon: "i-copy", run: copyLastReply },
+    { label: "Export session JSON", hint: "Download the active session data", icon: "i-download", run: exportSession },
+    { label: "Open thoughts by default", hint: "Toggle reasoning visibility", icon: "i-spark", run: () => toggleSetting("showThoughts") },
+    { label: "Expand tool output by default", hint: "Toggle full tool output", icon: "i-terminal", run: () => toggleSetting("expandTools") },
+    { label: "Interrupt agent", hint: "Stop the current agent turn", icon: "i-stop", run: interruptTurn },
+    { label: "Open settings", hint: "breadcode preferences", icon: "i-gear", run: openSettings },
+  ];
+
+  let paletteIndex = 0;
+  let paletteFiltered = COMMANDS.slice();
+
+  function openPalette() {
+    closeMenus();
+    $("#paletteOverlay").hidden = false;
+    $("#paletteInput").value = "";
+    paletteIndex = 0;
+    renderPalette("");
+    requestAnimationFrame(() => $("#paletteInput").focus());
+  }
+  function closePalette() {
+    $("#paletteOverlay").hidden = true;
+  }
+  function renderPalette(query) {
+    const q = query.trim().toLowerCase();
+    paletteFiltered = COMMANDS.filter((c) => (c.label + " " + (c.hint || "")).toLowerCase().includes(q));
+    paletteIndex = Math.max(0, Math.min(paletteIndex, paletteFiltered.length - 1));
+    const list = $("#paletteList");
+    if (!paletteFiltered.length) {
+      list.innerHTML = `<div class="palette-empty">No commands match "${esc(query)}"</div>`;
+      return;
+    }
+    list.innerHTML = paletteFiltered.map((c, i) => `<button class="palette-item ${i === paletteIndex ? "selected" : ""}" data-palette-index="${i}">
+      <span class="p-icon"><svg class="icon"><use href="#${c.icon}"/></svg></span>
+      <span class="p-label">${esc(c.label)}<small>${esc(c.hint || "")}</small></span>
+      ${c.shortcut ? `<kbd>${esc(c.shortcut)}</kbd>` : ""}
+    </button>`).join("");
+    $$(".palette-item", list).forEach((b) => b.addEventListener("click", () => runPaletteIndex(Number(b.dataset.paletteIndex))));
+  }
+  function runPaletteIndex(i) {
+    const cmd = paletteFiltered[i];
+    if (!cmd) return;
+    closePalette();
+    cmd.run();
+  }
+
+  function openSettings() {
+    syncSettings();
+    $("#settingsOverlay").hidden = false;
+  }
+  function closeSettings() { $("#settingsOverlay").hidden = true; }
+  function syncSettings() {
+    $("#setShowThoughts").checked = state.showThoughts;
+    $("#setExpandTools").checked = state.expandTools;
+    $("#setPermission").value = activeSession().permissionMode || "ask";
+    $("#settingsSessionCount").textContent = `${state.sessions.length} sessions`;
+  }
+  function toggleSetting(key) {
+    state[key] = !state[key];
+    renderStream();
+    renderMenus();
+    syncSettings();
+    toast(`${key === "showThoughts" ? "Thoughts" : "Tool output"} ${state[key] ? "opened" : "collapsed"}`);
+  }
+  function setAgent(agent) {
+    const s = activeSession();
+    s.agent = agent;
+    renderAll();
+    toast(`Agent: ${agent}`);
+  }
+  function setModel(model, provider) {
+    const s = activeSession();
+    s.model = model;
+    s.provider = provider;
+    renderAll();
+    toast(`Model: ${model}`);
+  }
+  function compactContext() {
+    const s = activeSession();
+    s.context = 8200;
+    s.contextPct = 1;
+    renderAll();
+    toast("Context compacted to 8.2K tokens");
+  }
+  function copyLastReply() {
+    const msgs = activeMessages();
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.role === "assistant" && m.content) {
+        const txt = m.content.filter((c) => c.type === "text").map((c) => c.text).join("\n\n");
+        if (txt) { copyText(txt, "Last reply copied"); return; }
+      }
+    }
+    toast("No reply to copy");
+  }
+  function exportSession() {
+    const s = activeSession();
+    const data = {
+      id: s.id, title: s.title, directory: s.directory, agent: s.agent, model: s.model, provider: s.provider,
+      context: s.context, updated: s.updated, messages: activeMessages(),
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${s.id}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("Session exported");
+  }
+
+  function toggleSidebar() {
+    const ws = $("#workspace");
+    const hidden = ws.classList.toggle("side-hidden");
+    $("#toggleSideBtn").classList.toggle("active", !hidden);
+    updateRailActive("sessions");
+  }
+  function toggleInspector() {
+    const ws = $("#workspace");
+    const hidden = ws.classList.toggle("ctx-hidden");
+    $("#toggleContextBtn").classList.toggle("active", !hidden);
+  }
+  function setInspectorTab(tab) {
+    state.settingsTab = tab;
+    $$(".ins-tab").forEach((b) => b.classList.toggle("active", b.dataset.ins === tab));
+    $("#insSession").hidden = tab !== "session";
+    $("#insChanges").hidden = tab !== "changes";
+    if ($("#workspace").classList.contains("ctx-hidden")) toggleInspector();
+  }
+  function updateRailActive(name) {
+    $$(".rail-item").forEach((b) => b.classList.toggle("active", b.dataset.rail === name));
+  }
+
+  // ---------- Event wiring ----------
+  function init() {
+    // Ensure open tabs all exist
+    state.openTabs = state.openTabs.filter((id) => sessionById(id));
+    if (!state.openTabs.includes(state.activeId)) state.openTabs.push(state.activeId);
+
+    // Top bar
+    $("#openPalette").addEventListener("click", openPalette);
+    $("#statusCommands").addEventListener("click", openPalette);
+    $("#toggleSideBtn").addEventListener("click", toggleSidebar);
+    $("#toggleContextBtn").addEventListener("click", toggleInspector);
+
+    // Rail
+    $$(".rail-item").forEach((btn) => btn.addEventListener("click", () => {
+      const name = btn.dataset.rail;
+      if (name === "sessions") { ensureSidebarVisible(); updateRailActive("sessions"); $("#sessionSearch").focus(); }
+      else if (name === "changes") { setInspectorTab("changes"); updateRailActive("changes"); }
+      else if (name === "context") { setInspectorTab("session"); updateRailActive("context"); }
+      else if (name === "commands") { updateRailActive("commands"); openPalette(); }
+      else if (name === "settings") { updateRailActive("settings"); openSettings(); }
+    }));
+
+    // Sidebar
+    $("#newSessionBtn").addEventListener("click", newSession);
+    $("#sessionSearch").addEventListener("input", (e) => { state.search = e.target.value; renderSidebar(); });
+    $("#sessionSearch").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const first = $("#sessionList .session");
+        if (first) selectSession(first.dataset.sessionId);
+      }
+    });
+
+    // Header
+    $("#copySessionBtn").addEventListener("click", () => copyText(activeSession().id, "Session ID copied"));
+    $("#exportSessionBtn").addEventListener("click", exportSession);
+    $("#headChangesBtn").addEventListener("click", () => setInspectorTab("changes"));
+
+    // Inspector tabs
+    $$(".ins-tab").forEach((b) => b.addEventListener("click", () => setInspectorTab(b.dataset.ins)));
+    $("#compactBtn").addEventListener("click", compactContext);
+
+    // File rows active
+    $$("#fileList .file-row").forEach((b) => b.addEventListener("click", () => {
+      $$("#fileList .file-row").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+    }));
+
+    // Composer
+    const ta = $("#prompt");
+    ta.addEventListener("input", resizePrompt);
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    });
+    $("#sendBtn").addEventListener("click", sendMessage);
+    $("#attachBtn").addEventListener("click", () => $("#fileInput").click());
+    $("#fileInput").addEventListener("change", (e) => {
+      const files = Array.from(e.target.files || []);
+      files.forEach((f) => state.attachments.push(f.name));
+      e.target.value = "";
+      renderAttachments();
+      if (files.length) toast(`${files.length} file${files.length > 1 ? "s" : ""} attached`);
+    });
+    $("#filesBtn").addEventListener("click", () => {
+      const ta = $("#prompt");
+      const start = ta.selectionStart ?? ta.value.length;
+      ta.value = ta.value.slice(0, start) + "@" + ta.value.slice(start);
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = start + 1;
+      resizePrompt();
+    });
+
+    // Drag and drop files
+    const box = $("#composerBox");
+    ["dragenter", "dragover"].forEach((ev) => box.addEventListener(ev, (e) => { e.preventDefault(); box.classList.add("dragging"); }));
+    ["dragleave", "drop"].forEach((ev) => box.addEventListener(ev, (e) => { e.preventDefault(); box.classList.remove("dragging"); }));
+    box.addEventListener("drop", (e) => {
+      const files = Array.from(e.dataTransfer?.files || []);
+      files.forEach((f) => state.attachments.push(f.name));
+      if (files.length) { renderAttachments(); toast(`${files.length} file${files.length > 1 ? "s" : ""} dropped`); }
+    });
+
+    // Menus
+    $("#agentChip").addEventListener("click", (e) => { e.stopPropagation(); toggleMenu($("#agentMenu")); });
+    $("#modelChip").addEventListener("click", (e) => { e.stopPropagation(); toggleMenu($("#modelMenu")); });
+    $("#permChip").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const s = activeSession();
+      const next = PERM_MODES[(PERM_MODES.indexOf(s.permissionMode || "ask") + 1) % PERM_MODES.length];
+      s.permissionMode = next;
+      renderHeader();
+      syncSettings();
+      toast(`Permission mode: ${next}`);
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".menu-wrap")) closeMenus();
+    });
+
+    // Palette
+    $("#paletteOverlay").addEventListener("click", (e) => { if (e.target === $("#paletteOverlay")) closePalette(); });
+    $("#paletteInput").addEventListener("input", (e) => { paletteIndex = 0; renderPalette(e.target.value); });
+    $("#paletteInput").addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { e.preventDefault(); paletteIndex = Math.min(paletteFiltered.length - 1, paletteIndex + 1); renderPalette($("#paletteInput").value); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); paletteIndex = Math.max(0, paletteIndex - 1); renderPalette($("#paletteInput").value); }
+      else if (e.key === "Enter") { e.preventDefault(); runPaletteIndex(paletteIndex); }
+      else if (e.key === "Escape") { closePalette(); }
+    });
+
+    // Settings
+    $("#settingsOverlay").addEventListener("click", (e) => { if (e.target === $("#settingsOverlay")) closeSettings(); });
+    $("#closeSettingsBtn").addEventListener("click", closeSettings);
+    $("#settingsDoneBtn").addEventListener("click", closeSettings);
+    $("#settingsExportBtn").addEventListener("click", () => { exportSession(); });
+    $("#setShowThoughts").addEventListener("change", (e) => { state.showThoughts = e.target.checked; renderStream(); });
+    $("#setExpandTools").addEventListener("change", (e) => { state.expandTools = e.target.checked; state.expandedToolKeys = {}; renderStream(); });
+    $("#setPermission").addEventListener("change", (e) => {
+      activeSession().permissionMode = e.target.value;
+      renderHeader();
+      toast(`Permission mode: ${e.target.value}`);
+    });
+
+    // Global keyboard shortcuts
+    document.addEventListener("keydown", (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        if ($("#paletteOverlay").hidden) openPalette(); else closePalette();
+      } else if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (!$("#paletteOverlay").hidden) closePalette();
+        else { ensureSidebarVisible(); $("#sessionSearch").focus(); $("#sessionSearch").select(); }
+      } else if (mod && e.key.toLowerCase() === "b") {
+        e.preventDefault(); toggleSidebar();
+      } else if (mod && e.key.toLowerCase() === "n") {
+        e.preventDefault(); newSession();
+      } else if (e.key === "Escape") {
+        if (!$("#paletteOverlay").hidden) closePalette();
+        else if (!$("#settingsOverlay").hidden) closeSettings();
+        else closeMenus();
+      } else if (!$("#paletteOverlay").hidden && e.key === "Enter") {
+        // handled by palette input
+      }
+    });
+
+    // Initial render
+    renderAll();
+    renderPalette("");
+    setInspectorTab("session");
+    updateRailActive("sessions");
+    resizePrompt();
+    requestAnimationFrame(() => {
+      const st = $("#stream");
+      st.scrollTop = st.scrollHeight;
+    });
+  }
+
+  function ensureSidebarVisible() {
+    if ($("#workspace").classList.contains("side-hidden")) toggleSidebar();
+  }
+
+  init();
+})();
 </script>
 </body>
 </html>
