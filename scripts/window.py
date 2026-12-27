@@ -135,6 +135,16 @@ class Keyboard:
         self.send(self.pointer, 4, b"")
         time.sleep(0.05)
 
+    def wheel(self, notches):
+        """Turns the mouse wheel; positive is down, towards newer rows."""
+        step = 1 if notches > 0 else -1
+        for _ in range(abs(notches)):
+            now = int(time.monotonic() * 1000) & 0xFFFFFFFF
+            self.send(self.pointer, 5, struct.pack("I", 0))
+            self.send(self.pointer, 7, struct.pack("IIii", now, 0, 15 * 256 * step, step))
+            self.send(self.pointer, 4, b"")
+            time.sleep(0.03)
+
     def click(self, x, y):
         self.move(x, y)
         now = int(time.monotonic() * 1000) & 0xFFFFFFFF
@@ -538,6 +548,29 @@ def main(keys, app):
     until("a short streaming reply starts", lambda s: s["busy"] and any("word1 " in r["text"] for r in s["rows"]), 5)
     until("new words follow without scrolling", lambda s: s["busy"] and s["following"] and s["at_end"] and any("word20 " in r["text"] for r in s["rows"]), 6)
     until("the short reply finishes at the bottom", lambda s: not s["busy"] and s["following"] and s["at_end"], 10)
+
+    def stays(what, following, seconds=1.5):
+        end = time.time() + seconds
+        while time.time() < end:
+            now = state()
+            if now and (now["following"] is not following or now["at_end"] is not following):
+                check(what, False, f"following={now['following']} at_end={now['at_end']}")
+            time.sleep(0.05)
+        check(what, True)
+
+    keys.move(*(int(n) // 2 for n in os.environ.get("SIZE", "1920x1200").split("x")))
+    prompt("slow 200")
+    until("a long streaming reply starts", lambda s: s["busy"] and any("word40 " in r["text"] for r in s["rows"]), 8)
+    keys.wheel(1)
+    time.sleep(0.6)
+    stays("turning the wheel down at the bottom keeps following", True)
+    keys.wheel(-3)
+    time.sleep(0.6)
+    stays("turning the wheel up stays put while words arrive", False)
+    keys.wheel(8)
+    time.sleep(0.6)
+    stays("turning the wheel back down follows again", True)
+    until("the long reply finishes", lambda s: not s["busy"] and s["following"] and s["at_end"], 15)
 
     lead("n")
     until("another session", lambda s: s["here"] is None)
