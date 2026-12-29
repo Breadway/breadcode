@@ -339,7 +339,7 @@ def main(keys, app):
     until("allowed once, the reply arrives", has("heading", text="Done"))
     until("work is folded into one line", has("group", title="1 command"))
     until("the turn ends", lambda s: not s["busy"] and has("foot")(s))
-    until("the table is laid out", has("code", text="a   b"))
+    until("the table is laid out", has("table", text="a | b"))
     shot("reply")
     first = state()["here"]
     until("projects and sessions are listed", lambda s: any(n["kind"] == "project" for n in s["nav"]) and any(n["kind"] == "session" for n in s["nav"]))

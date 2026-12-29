@@ -14,6 +14,9 @@ export struct UiRow {
     open: bool,
     indent: int,
     picture: image,
+    cells: [[styled-text]],
+    widths: [int],
+    total: int,
 }
 
 export global Do {
@@ -108,6 +111,47 @@ component Line inherits Rectangle {
                     }
                 }
             }
+        }
+        if data.kind == "table": HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 6px;
+            padding-bottom: 8px;
+            frame := Rectangle {
+                // No wider than the words need, when they are few.
+                property <length> wide: max(data.widths.length * 32px, min(root.width - 32px, data.total * 9px + data.widths.length * 24px));
+                width: self.wide;
+                border-radius: Theme.control;
+                border-width: 1px;
+                border-color: Theme.line-rest;
+                clip: true;
+                VerticalLayout {
+                    for line[n] in data.cells: Rectangle {
+                        background: n == 0 ? Theme.raise2 : mod(n, 2) == 0 ? Theme.raise : transparent;
+                        HorizontalLayout {
+                            for cell[c] in line: VerticalLayout {
+                                width: max(32px, frame.wide * data.widths[c] / data.total);
+                                padding: 8px;
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                alignment: start;
+                                StyledText {
+                                    text: cell;
+                                    default-color: n == 0 ? Theme.accent : Theme.fg;
+                                    default-font-family: Theme.font;
+                                    default-font-size: Theme.label;
+                                    link-color: Theme.accent;
+                                    selectable: true;
+                                    selection-background-color: Theme.accent;
+                                    selection-foreground-color: Theme.on;
+                                    link-clicked(url) => { Do.run("link", url); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
         }
         if data.kind == "group" || data.kind == "step" || data.kind == "ended": fold := Rectangle {
             height: 32px;

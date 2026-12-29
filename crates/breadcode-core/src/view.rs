@@ -1,5 +1,6 @@
 //! A session as a flat list of rows, the way the transcript shows it.
 
+use crate::markdown::Table;
 use std::collections::HashSet;
 
 use serde_json::Value;
@@ -25,6 +26,7 @@ pub struct Row {
     pub tone: u8,
     pub open: bool,
     pub indent: u8,
+    pub table: Table,
 }
 
 fn text(value: &Value) -> &str {
@@ -357,10 +359,25 @@ fn reply(rows: &mut Vec<Row>, source: &str, key: &str, show: &Show) {
                 text,
                 ..Row::default()
             },
-            Block::Code(text) | Block::Table(text) => Row {
+            Block::Code(text) => Row {
                 kind: "code",
                 key: key.into(),
                 text,
+                ..Row::default()
+            },
+            Block::Table(table) => Row {
+                kind: "table",
+                key: key.into(),
+                text: table
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        let cells: Vec<&str> = r.iter().map(|c| c.plain.as_str()).collect();
+                        cells.join(" | ")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                table,
                 ..Row::default()
             },
         });
