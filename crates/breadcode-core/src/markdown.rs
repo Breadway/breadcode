@@ -15,8 +15,7 @@ pub enum Block {
     },
     Heading(String),
     Code(String),
-    /// Columns are padded, to be shown in the fixed width font.
-    Table(String),
+    Table(Table),
 }
 
 fn escape(text: &str, into: &mut String) {
@@ -36,31 +35,43 @@ fn escape(text: &str, into: &mut String) {
     }
 }
 
-fn table(rows: &[Vec<String>]) -> String {
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct Cell {
+    pub markup: String,
+    pub plain: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+pub struct Table {
+    /// The first row is the heading. Every row has a cell for every column.
+    pub rows: Vec<Vec<Cell>>,
+    /// The share of the width each column gets, roughly in characters.
+    pub widths: Vec<u16>,
+}
+
+fn table(mut rows: Vec<Vec<Cell>>) -> Table {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let wide: Vec<usize> = (0..columns)
+    for row in &mut rows {
+        row.resize_with(columns, || Cell {
+            markup: String::new(),
+            plain: String::new(),
+        });
+    }
+    let widths = (0..columns)
         .map(|c| {
-            rows.iter()
-                .filter_map(|r| r.get(c))
-                .map(|s| s.chars().count())
+            let cells = || rows.iter().map(|r| r[c].plain.as_str());
+            let longest = cells().map(|s| s.chars().count()).max().unwrap_or(0);
+            let word = cells()
+                .flat_map(str::split_whitespace)
+                .map(|w| w.chars().count())
                 .max()
-                .unwrap_or(0)
+                .unwrap_or(0);
+            // A long column wraps rather than squeezing the others, and a
+            // short one keeps its longest word whole.
+            longest.clamp(4, 40).max(word.min(28)) as u16
         })
         .collect();
-    let line = |row: &Vec<String>| {
-        let cells: Vec<String> = row
-            .iter()
-            .enumerate()
-            .map(|(c, s)| format!("{s}{}", " ".repeat(wide[c] - s.chars().count())))
-            .collect();
-        cells.join("   ").trim_end().to_owned()
-    };
-    let mut out: Vec<String> = rows.iter().map(line).collect();
-    if out.len() > 1 {
-        let rule = "─".repeat(wide.iter().sum::<usize>() + 3 * columns.saturating_sub(1));
-        out.insert(1, rule);
-    }
-    out.join("\n")
+    Table { rows, widths }
 }
 
 /// Bold text is drawn in `accent`, a colour such as `#71b6e0`.
@@ -70,8 +81,7 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
     let mut lists: Vec<Option<u64>> = Vec::new();
     let mut mark = String::new();
     let mut code: Option<String> = None;
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut cell: Option<String> = None;
+    let mut rows: Vec<Vec<Cell>> = Vec::new();
     let mut heading = false;
 
     macro_rules! flush {
@@ -113,13 +123,17 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
                 rows.clear();
             }
             Event::Start(Tag::TableHead | Tag::TableRow) => rows.push(Vec::new()),
-            Event::Start(Tag::TableCell) => cell = Some(String::new()),
             Event::End(TagEnd::TableCell) => {
-                if let (Some(row), Some(text)) = (rows.last_mut(), cell.take()) {
-                    row.push(text);
+                if let Some(row) = rows.last_mut() {
+                    row.push(Cell {
+                        markup: std::mem::take(&mut markup),
+                        plain: std::mem::take(&mut plain),
+                    });
                 }
             }
-            Event::End(TagEnd::Table) => out.push(Block::Table(table(&rows))),
+            Event::End(TagEnd::Table) => {
+                out.push(Block::Table(table(std::mem::take(&mut rows))));
+            }
             Event::Start(Tag::Heading { .. }) => {
                 flush!();
                 heading = true;
@@ -150,19 +164,19 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
             Event::End(TagEnd::Item | TagEnd::Paragraph | TagEnd::BlockQuote(_)) => {
                 flush!();
             }
-            Event::Start(Tag::Strong) if cell.is_none() => {
+            Event::Start(Tag::Strong) => {
                 markup.push_str(&format!("<font color=\"{accent}\">"));
             }
-            Event::End(TagEnd::Strong) if cell.is_none() => markup.push_str("</font>"),
-            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) if cell.is_none() => {
+            Event::End(TagEnd::Strong) => markup.push_str("</font>"),
+            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => {
                 markup.push('*');
             }
-            Event::Start(Tag::Link { dest_url, .. }) if cell.is_none() => {
+            Event::Start(Tag::Link { dest_url, .. }) => {
                 markup.push('[');
                 // The address is put after the words when the link ends.
                 lists_link(&mut plain, &dest_url);
             }
-            Event::End(TagEnd::Link) if cell.is_none() => {
+            Event::End(TagEnd::Link) => {
                 if let Some(url) = take_link(&mut plain) {
                     markup.push_str(&format!("]({url})"));
                 }
@@ -170,21 +184,15 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
             Event::Text(text) => {
                 if let Some(code) = &mut code {
                     code.push_str(&text);
-                } else if let Some(cell) = &mut cell {
-                    cell.push_str(&text);
                 } else {
                     escape(&text, &mut markup);
                     plain.push_str(&text);
                 }
             }
             Event::Code(text) => {
-                if let Some(cell) = &mut cell {
-                    cell.push_str(&text);
-                } else {
-                    let ticks = if text.contains('`') { "``" } else { "`" };
-                    markup.push_str(&format!("{ticks}{text}{ticks}"));
-                    plain.push_str(&text);
-                }
+                let ticks = if text.contains('`') { "``" } else { "`" };
+                markup.push_str(&format!("{ticks}{text}{ticks}"));
+                plain.push_str(&text);
             }
             Event::SoftBreak | Event::HardBreak => {
                 markup.push(' ');
@@ -199,6 +207,9 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
     }
     // A reply that is still arriving may end inside anything.
     flush!();
+    if !rows.is_empty() {
+        out.push(Block::Table(table(rows)));
+    }
     if let Some(text) = code {
         out.push(Block::Code(text));
     }
@@ -228,7 +239,7 @@ mod tests {
     #[test]
     fn blocks_are_taken_apart() {
         let all = blocks(
-            "## Title\n\nOne **two** `x`.\n\n1. a\n2. b\n\n```sh\nls\n```\n\n| a | bb |\n|---|---|\n| ccc | d |\n",
+            "## Title\n\nOne **two** `x`.\n\n1. a\n2. b\n\n```sh\nls\n```\n\n| a | bb |\n|---|---|\n| **ccc** | [d](https://e.f) |\n",
             "#123456",
         );
         assert_eq!(all[0], Block::Heading("Title".into()));
@@ -242,7 +253,16 @@ mod tests {
         };
         assert_eq!((mark.as_str(), *indent), ("2.", 1));
         assert_eq!(all[4], Block::Code("ls".into()));
-        assert_eq!(all[5], Block::Table("a     bb\n────────\nccc   d".into()));
+        let Block::Table(table) = &all[5] else {
+            panic!()
+        };
+        assert_eq!(table.widths, [4, 4]);
+        assert_eq!(
+            table.rows[1][0].markup,
+            "<font color=\"#123456\">ccc</font>"
+        );
+        assert_eq!(table.rows[1][1].markup, "[d](https://e.f)");
+        assert_eq!(table.rows[1][1].plain, "d");
     }
 
     #[test]

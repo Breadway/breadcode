@@ -181,6 +181,10 @@ fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
+fn rich(markup: &str, plain: &str) -> StyledText {
+    StyledText::from_markdown(markup).unwrap_or_else(|_| StyledText::from_plain_text(plain))
+}
+
 fn model_of<T: Clone + 'static>(list: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(list))
 }
@@ -1186,8 +1190,7 @@ impl App {
                 continue;
             }
             let styled = if row.kind == "text" {
-                StyledText::from_markdown(&row.markup)
-                    .unwrap_or_else(|_| StyledText::from_plain_text(&row.text))
+                rich(&row.markup, &row.text)
             } else {
                 StyledText::default()
             };
@@ -1208,6 +1211,15 @@ impl App {
                 open: row.open,
                 indent: row.indent.into(),
                 picture,
+                cells: model_of(
+                    row.table
+                        .rows
+                        .iter()
+                        .map(|r| model_of(r.iter().map(|c| rich(&c.markup, &c.plain)).collect()))
+                        .collect(),
+                ),
+                widths: model_of(row.table.widths.iter().map(|&w| i32::from(w)).collect()),
+                total: row.table.widths.iter().map(|&w| i32::from(w)).sum(),
             };
             if n < self.model_rows.row_count() {
                 self.model_rows.set_row_data(n, shown);
