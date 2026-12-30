@@ -92,7 +92,31 @@ enum Act {
     Jump(String),
 }
 
+#[derive(Default)]
+struct Refreshes {
+    running: HashSet<&'static str>,
+    dirty: HashSet<&'static str>,
+}
+
+impl Refreshes {
+    fn begin(&mut self, key: &'static str) -> bool {
+        if self.running.insert(key) {
+            true
+        } else {
+            self.dirty.insert(key);
+            false
+        }
+    }
+    fn finish(&mut self, key: &'static str) -> bool {
+        self.running.remove(key);
+        self.dirty.remove(key)
+    }
+}
+
 pub struct App {
+    catalogue_folder: Option<String>,
+    refreshes: Refreshes,
+    shell_refresh: slint::Timer,
     ui: slint::Weak<Main>,
     api: Api,
     config: Config,
@@ -179,6 +203,33 @@ fn back(work: impl FnOnce(&mut App) + Send + 'static) {
 
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
+}
+
+fn sessions(api: &Api, filter: &str) -> api::Result<Vec<Value>> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut url = format!("/api/session?limit=200&order=desc{filter}");
+    loop {
+        let mut page = api.get(&url)?;
+        let next = page["cursor"]["next"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let Value::Array(rows) = page["data"].take() else {
+            return Err(api::Error("Invalid session page".into()));
+        };
+        out.extend(rows);
+        if next.is_empty() {
+            return Ok(out);
+        }
+        if !seen.insert(next.clone()) {
+            return Err(api::Error("Repeated session cursor".into()));
+        }
+        url = format!(
+            "/api/session?limit=200&order=desc{filter}&cursor={}",
+            api::escape(&next)
+        );
+    }
 }
 
 fn rich(markup: &str, plain: &str) -> StyledText {
@@ -305,6 +356,9 @@ impl App {
             attached: Vec::new(),
             draft_files: HashMap::new(),
             drafts: HashMap::new(),
+            catalogue_folder: None,
+            refreshes: Refreshes::default(),
+            shell_refresh: slint::Timer::default(),
             history: Vec::new(),
             history_at: None,
             suggestions: Vec::new(),
@@ -421,10 +475,42 @@ impl App {
         }
     }
 
-    fn load_list(&self) {
+    // One worker per resource. A burst queues only one follow-up, even on failure.
+    fn refresh<T: Send + 'static>(
+        &mut self,
+        key: &'static str,
+        reload: fn(&mut App),
+        work: impl FnOnce(&Api) -> api::Result<T> + Send + 'static,
+        apply: impl FnOnce(&mut App, T) + Send + 'static,
+    ) {
+        if !self.refreshes.begin(key) {
+            return;
+        }
         self.ask(
+            move |api| Ok(work(api)),
+            move |app, result| {
+                let again = app.refreshes.finish(key);
+                if again && !matches!(key, "output" | "shells") {
+                    reload(app);
+                    return;
+                }
+                match result {
+                    Ok(value) => apply(app, value),
+                    Err(e) => app.say(&e.0),
+                }
+                if again && key == "shells" {
+                    reload(app);
+                }
+            },
+        );
+    }
+
+    fn load_list(&mut self) {
+        self.refresh(
+            "list",
+            Self::load_list,
             |api| {
-                let list = api.data("/api/session?limit=200&order=desc")?;
+                let list = sessions(api, "")?;
                 let active = api.data("/api/session/active")?;
                 Ok((list, active))
             },
@@ -433,7 +519,7 @@ impl App {
                     .as_object()
                     .map(|o| o.keys().cloned().collect())
                     .unwrap_or_default();
-                let all = list.as_array().cloned().unwrap_or_default();
+                let all = list;
                 app.sessions = all.clone();
                 for one in &all {
                     if let Some(parent) = one["parentID"].as_str() {
@@ -444,11 +530,12 @@ impl App {
                     .into_iter()
                     .filter(|s| s["parentID"].is_null())
                     .collect();
+                app.sync_folder();
                 crate::ipc::write_sessions(&app.list);
                 // Open the session asked for, or what was open before, once.
                 if !app.restored && app.tabs.is_empty() && app.here.is_none() {
                     app.restored = true;
-                    let known = |id: &String| app.list.iter().any(|s| s["id"] == id.as_str());
+                    let known = |id: &String| app.sessions.iter().any(|s| s["id"] == id.as_str());
                     let asked = app.initial_session.take().filter(known);
                     let mut kept: Vec<String> = kept_tabs().into_iter().filter(known).collect();
                     if kept.is_empty() {
@@ -478,19 +565,14 @@ impl App {
             move |api| {
                 // Each folder has its own pending requests.
                 let mut folders = vec![folder];
-                for s in api
-                    .data("/api/session?limit=50&order=desc")?
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                {
+                for s in sessions(api, "")? {
                     let at = text(&s["location"]["directory"]).to_owned();
                     if !folders.contains(&at) {
                         folders.push(at);
                     }
                 }
                 let (mut permissions, mut forms) = (Vec::new(), Vec::new());
-                for folder in folders.iter().take(12) {
+                for folder in &folders {
                     let at = api::at(folder);
                     if let Ok(found) = api.data(&format!("/api/permission/request?{at}")) {
                         permissions.extend(found.as_array().cloned().unwrap_or_default());
@@ -508,9 +590,30 @@ impl App {
         );
     }
 
-    fn load_catalogue(&self) {
-        let at = api::at(&self.folder_here());
-        self.ask(
+    fn sync_folder(&mut self) {
+        if self.catalogue_folder.as_ref() != Some(&self.folder_here()) {
+            self.shells.clear();
+            self.load_catalogue();
+            self.load_shells();
+        }
+    }
+
+    fn load_catalogue(&mut self) {
+        let folder = self.folder_here();
+        if self.catalogue_folder.as_ref() != Some(&folder) {
+            self.catalogue_folder = Some(folder.clone());
+            self.models.clear();
+            self.providers.clear();
+            self.agents.clear();
+            self.commands.clear();
+            self.skills.clear();
+            self.mcp.clear();
+            self.hide_suggestions();
+        }
+        let at = api::at(&folder);
+        self.refresh(
+            "catalogue",
+            Self::load_catalogue,
             move |api| {
                 let get = |what: &str| api.data(&format!("/api/{what}?{at}")).unwrap_or_default();
                 Ok([
@@ -523,7 +626,10 @@ impl App {
                     get("model/default"),
                 ])
             },
-            |app, [models, providers, agents, commands, skills, mcp, default]| {
+            move |app, [models, providers, agents, commands, skills, mcp, default]| {
+                if app.folder_here() != folder {
+                    return;
+                }
                 let list = |v: Value| v.as_array().cloned().unwrap_or_default();
                 app.models = list(models);
                 app.providers = list(providers)
@@ -554,7 +660,10 @@ impl App {
     }
 
     /// Subscription limits come from the usage-limits plugin and OpenCode.
-    fn load_limits(&self) {
+    fn load_limits(&mut self) {
+        if !self.refreshes.begin("limits") {
+            return;
+        }
         let api = self.api.clone();
         std::thread::spawn(move || {
             let mut all = Vec::new();
@@ -564,7 +673,10 @@ impl App {
             );
             let code = "import(process.argv[1]).then(m => m.collectLimits()).then(a => { console.log(JSON.stringify(a)); process.exit(0) })";
             if std::path::Path::new(&plugin).exists()
-                && let Ok(out) = Command::new("node").args(["-e", code, &plugin]).output()
+                && let Ok(out) = Command::new("timeout")
+                    .args(["-k", "2s", "20s", "node", "-e", code, &plugin])
+                    .output()
+                && out.status.success()
                 && let Ok(Value::Array(accounts)) = serde_json::from_slice(&out.stdout)
             {
                 for a in accounts {
@@ -609,6 +721,7 @@ impl App {
                 }
             }
             back(move |app| {
+                app.refreshes.finish("limits");
                 app.limits = all
                     .into_iter()
                     .map(|(account, status, name, resets, left, first)| Limit {
@@ -700,9 +813,7 @@ impl App {
                 let page = api.get(&format!(
                     "/api/session/{asked}/message?limit={PAGE}&order=desc"
                 ))?;
-                let children = api.data(&format!(
-                    "/api/session?parentID={asked}&limit=20&order=desc"
-                ))?;
+                let children = Value::Array(sessions(&api, &format!("&parentID={asked}"))?);
                 let guard = api
                     .rpc("jev-guard", "status", json!({"sessionID": asked}))
                     .ok();
@@ -794,11 +905,13 @@ impl App {
         out
     }
 
-    fn load_shells(&self) {
+    fn load_shells(&mut self) {
         let folder = self.folder_here();
         let at = api::at(&folder);
         let asked_folder = folder.clone();
-        self.ask(
+        self.refresh(
+            "shells",
+            Self::load_shells,
             move |api| api.data(&format!("/api/shell?{at}")),
             move |app, value| {
                 // A later session may have moved on to a different folder.
@@ -847,7 +960,9 @@ impl App {
         };
         let at = api::at(&folder);
         let asked = id.clone();
-        self.ask(
+        self.refresh(
+            "output",
+            Self::load_shell_output,
             move |api| api.data(&format!("/api/shell/{}/output?{at}", api::escape(&asked))),
             move |app, data| {
                 if app.dialog.kind != "shell"
@@ -932,6 +1047,7 @@ impl App {
             None if info["parentID"].is_null() => self.list.insert(0, info),
             None => self.list.push(info),
         }
+        self.sync_folder();
         if again {
             self.load(id);
         } else if self.here.as_deref() == Some(id) {
@@ -1035,8 +1151,11 @@ impl App {
                     self.active.remove(id);
                     self.load_list();
                 }
+                "session.deleted" => {
+                    self.forget(id);
+                    self.load_list();
+                }
                 "session.created"
-                | "session.deleted"
                 | "session.renamed"
                 | "session.model.selected"
                 | "session.agent.selected"
@@ -1049,13 +1168,15 @@ impl App {
         }
         if matches!(
             kind,
-            "shell.created"
-                | "shell.exited"
-                | "shell.deleted"
-                | "experimental.job.updated"
-                | "session.tool.progress"
+            "shell.created" | "shell.exited" | "shell.deleted" | "experimental.job.updated"
         ) {
             self.load_shells();
+        } else if kind == "session.tool.progress" && !self.shell_refresh.running() {
+            self.shell_refresh.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(300),
+                || with(App::load_shells),
+            );
         }
         let change = about
             .as_ref()
@@ -1928,6 +2049,8 @@ impl App {
         self.chosen.clear();
         self.escaped = None;
         self.load(id);
+        self.sync_folder();
+        self.load_waiting();
         self.load_shells();
         self.draw();
         self.show_draft();
@@ -1946,6 +2069,21 @@ impl App {
         self.model_rows.set_vec(Vec::new());
         self.draw();
         self.show_draft();
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.list.retain(|s| s["id"] != id);
+        self.sessions.retain(|s| s["id"] != id);
+        self.active.remove(id);
+        self.asks.permissions.retain(|p| p["sessionID"] != id);
+        self.asks.forms.retain(|p| p["sessionID"] != id);
+        if self.here.as_deref() == Some(id) {
+            self.pictures.clear();
+        }
+        self.close(id);
+        self.open.remove(id);
+        self.drafts.remove(id);
+        self.draft_files.remove(id);
     }
 
     fn close(&mut self, id: &str) {
@@ -2742,7 +2880,7 @@ impl App {
                     _ => {
                         self.new_session();
                         self.folder = folder;
-                        self.load_catalogue();
+                        self.sync_folder();
                         self.draw();
                     }
                 }
@@ -3226,7 +3364,7 @@ impl App {
         self.ask(
             move |api| api.delete(&at),
             move |app, _| {
-                app.close(&id);
+                app.forget(&id);
                 app.load_list();
             },
         );
@@ -3689,6 +3827,20 @@ const OWN: &[Own] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_bursts_collapse_to_one_retry() {
+        let mut requests = Refreshes::default();
+        assert!(requests.begin("shells"));
+        for _ in 0..100 {
+            assert!(!requests.begin("shells"));
+        }
+        assert!(requests.begin("list"));
+        assert!(!requests.finish("list"));
+        assert!(requests.finish("shells"));
+        assert!(requests.begin("shells"));
+        assert!(!requests.finish("shells"));
+    }
 
     #[test]
     fn resume_and_continue_switch_sessions() {
