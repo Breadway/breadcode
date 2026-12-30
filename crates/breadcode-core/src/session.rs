@@ -1,12 +1,15 @@
 //! One session as it is on the server, kept up to date by its events.
 
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 /// Messages in the server's own shape.
 #[derive(Default, Debug)]
 pub struct Session {
     pub id: String,
     pub messages: Vec<Value>,
+    // Assistant messages first seen on the event stream, not yet in a snapshot.
+    pending: HashSet<String>,
     /// Prompts sent while working, not yet taken up.
     pub queued: Vec<(String, String)>,
     pub running: bool,
@@ -41,6 +44,7 @@ impl Session {
         let id = data["assistantMessageID"].as_str()?;
         let found = self.messages.iter().rposition(|m| m["id"] == id);
         let index = found.unwrap_or_else(|| {
+            self.pending.insert(id.to_owned());
             self.messages
                 .push(json!({"id": id, "type": "assistant", "time": {}, "content": []}));
             self.messages.len() - 1
@@ -77,29 +81,64 @@ impl Session {
         content.get_mut(index)
     }
 
-    /// Take the server's copy. It is the truth about which messages there are,
-    /// but may not yet hold all that has been heard of one still arriving.
-    pub fn load(&mut self, mut messages: Vec<Value>) {
-        // What has started since the copy was made is kept. Ids run in order.
-        let newest = messages.last().map(|m| text(&m["id"]).to_owned());
-        let unseen: Vec<Value> = self
-            .messages
+    /// A background result can have an older ID than the reply it follows.
+    /// Match by identity, never sort the transcript or compare reply text.
+    pub fn load(&mut self, messages: Vec<Value>) {
+        self.load_page(messages, false);
+    }
+
+    /// Return whether an older, already loaded prefix was retained.
+    pub fn load_page(&mut self, mut page: Vec<Value>, has_older: bool) -> bool {
+        let mut seen = HashSet::new();
+        page.retain(|m| m["id"].as_str().is_none_or(|id| seen.insert(id.to_owned())));
+        let old = std::mem::take(&mut self.messages);
+        let known: HashMap<_, _> = old
             .iter()
-            .filter(|m| m["type"] == "assistant")
-            .filter(|m| newest.as_deref().is_some_and(|n| text(&m["id"]) > n))
-            .cloned()
+            .filter_map(|m| Some((m["id"].as_str()?, m)))
             .collect();
-        for new in &mut messages {
-            if new["type"] != "assistant" {
+        for m in &mut page {
+            if m["type"] == "assistant"
+                && let Some(previous) = known.get(text(&m["id"]))
+            {
+                keep_heard(previous, m);
+            }
+        }
+        let start = if has_older {
+            old.iter()
+                .position(|m| seen.contains(text(&m["id"])))
+                .unwrap_or(old.len())
+        } else {
+            0
+        };
+        self.pending
+            .retain(|id| !seen.contains(id) && !page.is_empty());
+        let mut tail = Vec::new();
+        for (n, m) in old.into_iter().enumerate() {
+            let id = text(&m["id"]);
+            if !seen.insert(id.to_owned()) {
                 continue;
             }
-            let Some(old) = self.messages.iter().find(|m| m["id"] == new["id"]) else {
-                continue;
-            };
-            keep_heard(old, new);
+            if self.pending.contains(id) {
+                tail.push(m);
+            } else if n < start {
+                self.messages.push(m);
+            }
         }
-        messages.extend(unseen);
-        self.messages = messages;
+        let retained = !self.messages.is_empty();
+        self.messages.extend(page);
+        self.messages.extend(tail);
+        retained
+    }
+
+    pub fn prepend(&mut self, mut page: Vec<Value>) {
+        let mut seen: HashSet<_> = self
+            .messages
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect();
+        page.retain(|m| m["id"].as_str().is_none_or(|id| seen.insert(id.to_owned())));
+        page.append(&mut self.messages);
+        self.messages = page;
     }
 
     /// Apply an event of this session.
@@ -403,6 +442,43 @@ mod tests {
         keep_heard(&old, &mut new);
         assert!(Session::part(&mut new, "text", u64::MAX).is_none());
         assert_eq!(old, new);
+    }
+    #[test]
+    fn late_background_result_does_not_replay_the_preceding_reply() {
+        let mut s = Session::new("s");
+        let reply = json!({"id":"m3","type":"assistant","content":[{"type":"text","text":"Same"}]});
+
+        let page = vec![
+            reply.clone(),
+            json!({"id":"m2","type":"idle"}),
+            json!({"id":"m1","type":"synthetic"}),
+        ];
+        s.messages = vec![reply];
+        s.apply(&event(
+            "session.text.delta",
+            json!({"assistantMessageID":"m4","delta":"Same"}),
+        ));
+        let later = s.messages[1].clone();
+        for _ in 0..3 {
+            s.load(page.clone());
+            assert_eq!(s.messages.len(), 4);
+            assert_eq!(s.messages[..3], page);
+            assert_eq!(s.messages[3], later);
+        }
+    }
+
+    #[test]
+    fn overlapping_pages_keep_server_order_and_the_live_copy() {
+        let mut s = Session::new("s");
+        let old = json!({"id":"z","type":"user"});
+        let reply = json!({"id":"a","type":"assistant","content":[{"type":"text","text":"hello"}]});
+        s.messages = vec![old.clone(), reply.clone()];
+        assert!(s.load_page(vec![reply.clone(), reply.clone()], true));
+        s.prepend(vec![
+            old.clone(),
+            json!({"id":"a","type":"assistant","content":[]}),
+        ]);
+        assert_eq!(s.messages, [old, reply]);
     }
     #[test]
     fn a_copy_that_is_behind_takes_nothing_back() {
