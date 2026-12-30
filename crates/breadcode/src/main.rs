@@ -105,7 +105,20 @@ fn run(folder: Option<PathBuf>, session: Option<String>) -> Result<(), String> {
     ui.run().map_err(|e| e.to_string())
 }
 
+/// Let breadd know of a panic, so that the user can report it. The message stays
+/// out of it, since it can quote what the user has open.
+fn report_panics() {
+    use bread_utils::bug::panic::{Config, configure};
+    configure(Config {
+        app: "code".into(),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        socket: bread_shared::resolve_socket_path(),
+        include_message: false,
+    });
+}
+
 fn main() -> ExitCode {
+    report_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(args.as_slice(), [one] if one == "--help" || one == "-h") {
         println!("{USAGE}");
