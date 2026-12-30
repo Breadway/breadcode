@@ -66,6 +66,13 @@ fn run(folder: Option<PathBuf>, session: Option<String>) -> Result<(), String> {
         app::with(|app| used = app.key(&key, control, alt, shift));
         used
     });
+    #[cfg(debug_assertions)]
+    if std::env::var_os("BREADCODE_STATE").is_some() {
+        ui.global::<Do>().set_testing(true);
+        ui.global::<Do>().on_active_position(|id, x, y| {
+            app::with(|app| app.active_position(id.to_string(), x, y))
+        });
+    }
     ui.on_accepts_transfer(|data| {
         data.has_file_paths() || data.has_image() || data.has_plain_text()
     });
