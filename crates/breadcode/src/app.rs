@@ -134,6 +134,11 @@ pub struct App {
     drafts: HashMap<String, String>,
     history: Vec<String>,
     history_at: Option<usize>,
+    history_draft: String,
+    wide_panels: (bool, bool),
+    leader_timeout: slint::Timer,
+    selections: std::sync::mpsc::Sender<(String, Value)>,
+    todos_read_only: bool,
     suggestions: Vec<Item>,
     suggestion: usize,
     chosen: Vec<String>,
@@ -270,7 +275,25 @@ impl App {
         let folder = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| home());
+        let (selections, rx) = std::sync::mpsc::channel::<(String, Value)>();
+        let server = api.clone();
+        std::thread::spawn(move || {
+            for (path, body) in rx {
+                if let Err(e) = server.post(&path, &body) {
+                    back(move |app| {
+                        app.say(&e.0);
+                        app.load_list();
+                    });
+                }
+            }
+        });
+        let (todos, trouble) = load_todos();
         let app = App {
+            selections,
+            history_draft: String::new(),
+            wide_panels: (config.window.details, config.window.sidebar),
+            leader_timeout: slint::Timer::default(),
+            todos_read_only: trouble.is_some(),
             ui: ui.as_weak(),
             api,
             config,
@@ -316,7 +339,7 @@ impl App {
             sessions_open: true,
             narrow: false,
             collapsed: HashSet::new(),
-            todos: load_todos(),
+            todos,
             diff_text: String::new(),
             aside_question: String::new(),
             aside_answer: String::new(),
@@ -357,6 +380,9 @@ impl App {
                 }
             });
             app.listen();
+            if let Some(e) = trouble {
+                app.say(&e);
+            }
             app.look_around();
             app.draw();
         });
@@ -948,14 +974,28 @@ impl App {
         let asked = id.clone();
         self.ask(
             move |api| {
-                api.get(&format!(
+                let result = api.get(&format!(
                     "/api/session/{asked}/message?limit={PAGE}&cursor={}",
                     api::escape(&cursor)
-                ))
+                ));
+                Ok((cursor, result))
             },
-            move |app, mut page| {
+            move |app, (cursor, result)| {
                 let Some(open) = app.open.get_mut(&id) else {
                     return;
+                };
+                let mut page = match result {
+                    Ok(page) if page["data"].is_array() => page,
+                    other => {
+                        open.older.get_or_insert(cursor);
+                        app.say(
+                            &other
+                                .err()
+                                .map_or_else(|| "Invalid message page".into(), |e| e.0),
+                        );
+                        app.draw();
+                        return;
+                    }
                 };
                 let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
                 open.older = page["cursor"]["next"]
@@ -1273,13 +1313,15 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn save_todos(&self) {
-        let path = todos_file();
-        if let Some(folder) = path.parent() {
-            let _ = std::fs::create_dir_all(folder);
+    fn save_todos(&mut self) {
+        if self.todos_read_only {
+            return self.say("Unable to save: repair todos.json first");
         }
-        if let Ok(text) = serde_json::to_string(&self.todos) {
-            let _ = std::fs::write(path, text);
+        if let Err(e) = serde_json::to_vec(&self.todos)
+            .map_err(std::io::Error::other)
+            .and_then(|data| save_state(&todos_file(), &data))
+        {
+            self.say(&format!("Could not save todos: {e}"));
         }
     }
 
@@ -1893,6 +1935,7 @@ impl App {
     }
 
     fn show_draft(&mut self) {
+        self.history_at = None;
         self.hide_suggestions();
         if let Some(ui) = self.ui.upgrade() {
             let key = self.here.clone().unwrap_or_default();
@@ -1920,8 +1963,10 @@ impl App {
         }
         self.here = Some(id.to_owned());
         self.restored = true;
-        keep_tabs(&self.tabs);
-        self.unfolded.clear();
+        if let Err(e) = keep_tabs(&self.tabs) {
+            self.say(&format!("Could not save tabs: {e}"));
+        }
+        self.history_at = None;
         self.pictures.clear();
         self.rows.clear();
         self.model_rows.set_vec(Vec::new());
@@ -1959,7 +2004,9 @@ impl App {
             return;
         };
         self.tabs.remove(at);
-        keep_tabs(&self.tabs);
+        if let Err(e) = keep_tabs(&self.tabs) {
+            self.say(&format!("Could not save tabs: {e}"));
+        }
         self.open.remove(id);
         if self.here.as_deref() == Some(id) {
             match self
@@ -2095,7 +2142,7 @@ impl App {
                 let draft = ui.get_draft();
                 if let Some(at) = draft.rfind('@') {
                     let next = format!("{}@{} ", &draft[..at], name);
-                    let end = next.chars().count() as i32;
+                    let end = next.len() as i32;
                     ui.set_draft(next.into());
                     ui.invoke_focus_prompt();
                     ui.invoke_set_cursor(end);
@@ -2128,6 +2175,9 @@ impl App {
         {
             ui.set_draft(SharedString::new());
             return self.answered(&form, Value::String(said));
+        }
+        if self.history.len() >= 200 {
+            self.history.remove(0);
         }
         self.history.push(said.clone());
         self.history_at = None;
@@ -2282,14 +2332,19 @@ impl App {
     fn answered(&mut self, form: &Value, answer: Value) {
         let field = &form["fields"][self.chosen_field(form)];
         let answer = match (text(&field["type"]), answer) {
-            ("number" | "integer", Value::String(s)) => match s.parse::<f64>() {
-                Ok(n) if field["type"] == "integer" => json!(n as i64),
+            ("integer", Value::String(s)) => match s.trim().parse::<i64>() {
                 Ok(n) => json!(n),
-                Err(_) => return self.say("A number is wanted"),
+                Err(_) => return self.say("Enter a whole number in range"),
             },
-            ("boolean", Value::String(s)) => {
-                Value::Bool(matches!(s.to_lowercase().as_str(), "y" | "yes" | "true"))
-            }
+            ("number", Value::String(s)) => match s.trim().parse::<f64>() {
+                Ok(n) if n.is_finite() => json!(n),
+                _ => return self.say("Enter a finite number"),
+            },
+            ("boolean", Value::String(s)) => match s.trim().to_lowercase().as_str() {
+                "yes" | "true" | "y" => Value::Bool(true),
+                "no" | "false" | "n" => Value::Bool(false),
+                _ => return self.say("Enter yes or no"),
+            },
             ("multiselect", Value::String(s)) => json!([s]),
             (_, other) => other,
         };
@@ -2564,15 +2619,21 @@ impl App {
     fn choose_model(&mut self, model: Value) {
         self.model = model.clone();
         if let Some(id) = self.here.clone() {
-            if let Some(info) = self.list.iter_mut().find(|s| s["id"] == id.as_str()) {
-                info["model"] = model.clone();
+            for info in self
+                .list
+                .iter_mut()
+                .chain(&mut self.sessions)
+                .filter(|s| s["id"] == id)
+            {
+                info["model"] = json!(model);
             }
-            self.tell(move |api| {
-                api.post(
-                    &format!("/api/session/{id}/model"),
-                    &json!({"model": model}),
-                )
-            });
+            if self
+                .selections
+                .send((format!("/api/session/{id}/model"), json!({"model":model})))
+                .is_err()
+            {
+                self.say("Selection worker unavailable");
+            }
         }
         self.draw();
     }
@@ -2580,15 +2641,21 @@ impl App {
     fn choose_agent(&mut self, agent: String) {
         self.agent = agent.clone();
         if let Some(id) = self.here.clone() {
-            if let Some(info) = self.list.iter_mut().find(|s| s["id"] == id.as_str()) {
-                info["agent"] = agent.clone().into();
+            for info in self
+                .list
+                .iter_mut()
+                .chain(&mut self.sessions)
+                .filter(|s| s["id"] == id)
+            {
+                info["agent"] = json!(agent);
             }
-            self.tell(move |api| {
-                api.post(
-                    &format!("/api/session/{id}/agent"),
-                    &json!({"agent": agent}),
-                )
-            });
+            if self
+                .selections
+                .send((format!("/api/session/{id}/agent"), json!({"agent":agent})))
+                .is_err()
+            {
+                self.say("Selection worker unavailable");
+            }
         }
         self.draw();
     }
@@ -2656,47 +2723,58 @@ impl App {
 
     /// Paste an image from the clipboard as an attachment.
     pub fn paste_image(&mut self) -> bool {
-        let Ok(out) = Command::new("timeout")
-            .args(["2", "wl-paste", "--no-newline", "--type", "image"])
-            .output()
-        else {
-            return false;
-        };
-        if !out.status.success() || out.stdout.is_empty() {
-            // Files copied in a file manager arrive as a list of URLs.
-            if let Ok(files) = Command::new("timeout")
-                .args(["2", "wl-paste", "--no-newline", "--type", "text/uri-list"])
-                .output()
-                && files.status.success()
-            {
-                let list = String::from_utf8_lossy(&files.stdout);
-                let paths = integrations::paths_in_list(&list);
-                for path in &paths {
-                    self.attach_path(path);
-                }
-                if !paths.is_empty() {
-                    self.say(&format!("{} files attached", paths.len()));
-                    return true;
-                }
-            }
+        let here = self.here.clone();
+        if !has_program("wl-paste") {
             return false;
         }
-        let (mime, ext) = match image::guess_format(&out.stdout) {
-            Ok(image::ImageFormat::Png) => ("image/png", "png"),
-            Ok(image::ImageFormat::Jpeg) => ("image/jpeg", "jpg"),
-            Ok(image::ImageFormat::WebP) => ("image/webp", "webp"),
-            Ok(image::ImageFormat::Gif) => ("image/gif", "gif"),
-            _ => return false,
-        };
-        if out.stdout.len() > 20_000_000 {
-            self.say("OpenCode accepts images up to 20 MB");
-            return true;
-        }
-        let uri = format!("data:{mime};base64,{}", BASE64_STANDARD.encode(&out.stdout));
-        self.attached
-            .push((uri, format!("clipboard-{}.{ext}", self.attached.len() + 1)));
-        self.draw_prompt();
-        self.record();
+        self.ask(
+            |_| {
+                if let Some(bytes) = clipboard("image")
+                    && let Ok(fmt) = image::guess_format(&bytes)
+                {
+                    if bytes.len() > 20_000_000 {
+                        return Err(api::Error("OpenCode accepts images up to 20 MB".into()));
+                    }
+                    return Ok(Paste::Image(
+                        format!(
+                            "data:{};base64,{}",
+                            fmt.to_mime_type(),
+                            BASE64_STANDARD.encode(bytes)
+                        ),
+                        fmt.extensions_str().first().copied().unwrap_or("img"),
+                    ));
+                }
+                if let Some(files) = clipboard("text/uri-list") {
+                    let paths = integrations::paths_in_list(&String::from_utf8_lossy(&files));
+                    if !paths.is_empty() {
+                        return Ok(Paste::Files(paths));
+                    }
+                }
+                Ok(Paste::Text)
+            },
+            move |app, result| {
+                if app.here != here || !app.dialog.kind.is_empty() {
+                    return;
+                }
+                match result {
+                    Paste::Image(uri, ext) => app
+                        .attached
+                        .push((uri, format!("clipboard-{}.{ext}", app.attached.len() + 1))),
+                    Paste::Files(paths) => {
+                        for path in paths {
+                            app.attach_path(&path);
+                        }
+                    }
+                    Paste::Text => {
+                        if let Some(ui) = app.ui.upgrade() {
+                            ui.invoke_paste_text();
+                        }
+                    }
+                }
+                app.draw_prompt();
+                app.record();
+            },
+        );
         true
     }
 
@@ -2752,11 +2830,22 @@ impl App {
 
     /// Everything that can be asked for by name, pressed or typed.
     pub fn run(&mut self, what: &str, arg: &str) {
+        if self.leader && what != "resize" {
+            self.lead(false);
+        }
         match what {
             "resize" => {
-                self.narrow = arg == "narrow";
-                self.sidebar = !self.narrow && self.config.window.details;
-                self.sessions_open = !self.narrow && self.config.window.sidebar;
+                let narrow = arg == "narrow";
+                if narrow != self.narrow {
+                    if narrow {
+                        self.wide_panels = (self.sidebar, self.sessions_open);
+                        self.sidebar = false;
+                        self.sessions_open = false;
+                    } else {
+                        (self.sidebar, self.sessions_open) = self.wide_panels;
+                    }
+                    self.narrow = narrow;
+                }
                 self.draw();
             }
             "sessions-panel" => {
@@ -2797,18 +2886,17 @@ impl App {
             "keep-clipboard" => {
                 if !self.config.breadpad.notes {
                     self.say("Keeping breadpad notes is switched off in config.toml");
-                } else if let Ok(out) = Command::new("timeout")
-                    .args(["2", "wl-paste", "--no-newline", "--type", "text/plain"])
-                    .output()
-                    && out.status.success()
-                {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    match integrations::keep_note(&text, "note") {
-                        Ok(_) => self.say("Kept the clipboard as a breadpad note"),
-                        Err(e) => self.say(&e),
-                    }
                 } else {
-                    self.say("The clipboard has no text to keep");
+                    self.ask(
+                        |_| {
+                            let bytes = clipboard("text/plain").ok_or_else(|| {
+                                api::Error("The clipboard has no text to keep".into())
+                            })?;
+                            integrations::keep_note(&String::from_utf8_lossy(&bytes), "note")
+                                .map_err(api::Error)
+                        },
+                        |app, _| app.say("Kept the clipboard as a breadpad note"),
+                    );
                 }
             }
             "aside" => self.entry("Ask a side question", "", Entry::Aside),
@@ -2850,7 +2938,7 @@ impl App {
             }
             "detail" => {
                 self.detail = (self.detail + 1) % 3;
-                self.unfolded.clear();
+                self.history_at = None;
                 self.draw();
                 self.say(
                     ["Steps folded together", "Every step", "Every step, opened"]
@@ -3163,7 +3251,11 @@ impl App {
             "compact" => self.tell(move |api| api.post(&format!("{at}/compact"), &json!({}))),
             "fork" => self.ask(
                 move |api| api.post(&format!("{at}/fork"), &json!({})),
-                |app, made| {
+                move |app, made| {
+                    if app.here.as_ref() != Some(&id) {
+                        app.load_list();
+                        return app.say("Fork created in the session list");
+                    }
                     let id = text(&made["data"]["id"]).to_owned();
                     app.load_list();
                     app.go(&id);
@@ -3195,10 +3287,18 @@ impl App {
                         )
                     },
                     move |app, _| {
-                        if let Some(ui) = app.ui.upgrade() {
+                        if app.here.as_ref() == Some(&back_to)
+                            && let Some(ui) = app.ui.upgrade()
+                            && ui.get_draft().is_empty()
+                        {
                             ui.set_draft(said.as_str().into());
+                        } else {
+                            app.history.push(said);
+                            app.say("Undone prompt saved in history");
                         }
-                        app.load(&back_to);
+                        if app.open.contains_key(&back_to) {
+                            app.load(&back_to);
+                        }
                     },
                 );
             }
@@ -3234,6 +3334,13 @@ impl App {
 
     fn lead(&mut self, on: bool) {
         self.leader = on;
+        self.leader_timeout.stop();
+        if on {
+            self.leader_timeout
+                .start(slint::TimerMode::SingleShot, Duration::from_secs(4), || {
+                    with(|app| app.lead(false))
+                });
+        }
         if let Some(ui) = self.ui.upgrade() {
             let hints: Vec<String> = OWN
                 .iter()
@@ -3274,6 +3381,23 @@ impl App {
             if is(Key::Escape) {
                 self.shut();
                 return true;
+            }
+            if matches!(self.dialog.kind, "shell" | "diff" | "aside" | "image") {
+                let by = if is(Key::PageUp) {
+                    -0.9
+                } else if is(Key::PageDown) {
+                    0.9
+                } else if is(Key::Home) {
+                    -1.0
+                } else if is(Key::End) {
+                    1.0
+                } else {
+                    0.0
+                };
+                if by != 0.0 {
+                    ui.invoke_dialog_page(by);
+                    return true;
+                }
             }
             if self.dialog.kind != "list" {
                 if self.dialog.kind == "guard" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
@@ -3440,24 +3564,45 @@ impl App {
             self.record();
             return true;
         }
-        if (is(Key::UpArrow) && (empty || self.history_at.is_some()))
+        if (is(Key::UpArrow)
+            && (empty || self.history_at.is_some() || !ui.get_draft().contains('\n')))
             || (is(Key::DownArrow) && self.history_at.is_some())
         {
             let count = self.history.len();
             if count == 0 {
                 return false;
             }
+            if self.history_at.is_none() {
+                self.history_draft = ui.get_draft().to_string();
+            }
             self.history_at = if is(Key::UpArrow) {
                 Some(self.history_at.map_or(0, |n| (n + 1).min(count - 1)))
             } else {
                 self.history_at.and_then(|n| n.checked_sub(1))
             };
-            let said = self.history_at.map_or("", |n| &self.history[count - 1 - n]);
+            let said = self.history_at.map_or(self.history_draft.as_str(), |n| {
+                &self.history[count - 1 - n]
+            });
             ui.set_draft(said.into());
+            ui.invoke_set_cursor(said.len() as i32);
+            self.record();
             return true;
         }
         false
     }
+}
+
+enum Paste {
+    Image(String, &'static str),
+    Files(Vec<std::path::PathBuf>),
+    Text,
+}
+fn clipboard(kind: &str) -> Option<Vec<u8>> {
+    let out = Command::new("timeout")
+        .args(["-k", "1", "2", "wl-paste", "--no-newline", "--type", kind])
+        .output()
+        .ok()?;
+    (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
 }
 
 fn options_of(field: &Value) -> Vec<(String, String, String)> {
@@ -3551,11 +3696,31 @@ fn todos_file() -> std::path::PathBuf {
     state_folder().join("todos.json")
 }
 
-fn load_todos() -> HashMap<String, Vec<TodoItem>> {
-    std::fs::read(todos_file())
-        .ok()
-        .and_then(|t| serde_json::from_slice(&t).ok())
-        .unwrap_or_default()
+fn save_state(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::DirBuilderExt};
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn load_todos() -> (HashMap<String, Vec<TodoItem>>, Option<String>) {
+    match std::fs::read(todos_file())
+        .and_then(|b| serde_json::from_slice(&b).map_err(std::io::Error::other))
+    {
+        Ok(todos) => (todos, None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (HashMap::new(), None),
+        Err(e) => (
+            HashMap::new(),
+            Some(format!("Cannot read todos.json; saving disabled: {e}")),
+        ),
+    }
 }
 
 fn tabs_file() -> std::path::PathBuf {
@@ -3573,16 +3738,15 @@ fn kept_tabs() -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn keep_tabs(tabs: &[String]) {
+fn keep_tabs(tabs: &[String]) -> std::io::Result<()> {
     let path = tabs_file();
     let all = tabs.join("\n");
-    if std::fs::read_to_string(&path).is_ok_and(|had| had == all) {
-        return;
+    match std::fs::read_to_string(&path) {
+        Ok(had) if had == all => return Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    let _ = std::fs::write(path, all);
+    save_state(&path, all.as_bytes())
 }
 
 fn guard_say(mode: &str) -> &'static str {

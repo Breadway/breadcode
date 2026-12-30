@@ -104,10 +104,7 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
         };
     }
 
-    for event in Parser::new_ext(
-        source,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
-    ) {
+    for event in Parser::new_ext(source, Options::ENABLE_TABLES) {
         match event {
             Event::Start(Tag::CodeBlock(_)) => {
                 flush!();
@@ -190,8 +187,17 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
                 }
             }
             Event::Code(text) => {
-                let ticks = if text.contains('`') { "``" } else { "`" };
-                markup.push_str(&format!("{ticks}{text}{ticks}"));
+                let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+                let ticks = "`".repeat(longest + 1);
+                let pad = if text.starts_with('`')
+                    || text.ends_with('`')
+                    || (text.starts_with(' ') && text.ends_with(' ') && !text.trim().is_empty())
+                {
+                    " "
+                } else {
+                    ""
+                };
+                markup.push_str(&format!("{ticks}{pad}{text}{pad}{ticks}"));
                 plain.push_str(&text);
             }
             Event::SoftBreak | Event::HardBreak => {
@@ -220,7 +226,7 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
 // between marks that no reply holds, until the link ends.
 fn lists_link(plain: &mut String, url: &str) {
     plain.push('\u{1}');
-    plain.push_str(&url.replace([')', '(', ' ', '\u{1}', '\u{2}'], ""));
+    plain.push_str(&url.replace([' ', '\u{1}', '\u{2}'], ""));
     plain.push('\u{2}');
 }
 
@@ -236,6 +242,19 @@ fn take_link(plain: &mut String) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn punctuation_survives_inline_round_trip() {
+        let all = blocks(
+            "[x](https://example.org/Foo_(bar)) `` ` `` ~~gone~~",
+            "#000000",
+        );
+        let Block::Text { markup, plain, .. } = &all[0] else {
+            panic!()
+        };
+        assert!(markup.contains("Foo_(bar)"));
+        assert!(markup.contains("`` ` ``"));
+        assert_eq!(plain, "x ` ~~gone~~");
+    }
     #[test]
     fn blocks_are_taken_apart() {
         let all = blocks(

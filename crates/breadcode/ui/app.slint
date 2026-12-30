@@ -371,6 +371,7 @@ component Composer inherits VerticalLayout {
     in-out property <string> text <=> input.text;
     out property <int> cursor: input.cursor-position-byte-offset;
     public function take-keys() { input.focus(); }
+    public function paste-text() { input.paste(); }
     public function set-cursor(at: int) { input.set-selection-offsets(at, at); }
     spacing: 6px;
 
@@ -534,6 +535,14 @@ component StartAction inherits Card {
     go := Press { label: action.text; clicked => { Do.run(action.id, ""); } }
 }
 
+component PagedView inherits ScrollView {
+    in property <float> by;
+    in property <int> step;
+    changed step => {
+        self.content-y = clamp(self.content-y - self.by * (abs(self.by) == 1 ? self.content-height : self.visible-height), min(0px, self.visible-height - self.content-height), 0px);
+    }
+}
+
 export component Main inherits Window {
     in property <[Tab]> tabs;
     in property <[NavRow]> nav;
@@ -578,6 +587,10 @@ export component Main inherits Window {
     public function focus-prompt() { composer.take-keys(); }
     public function focus-dialog() { search.focus(); }
     public function focus-keys() { keys.focus(); }
+    public function paste-text() { composer.paste-text(); }
+    property <float> dialog-by;
+    property <int> dialog-step;
+    public function dialog-page(by: float) { dialog-by = by; dialog-step += 1; }
     public function set-cursor(at: int) { composer.set-cursor(at); }
     public function to-end() { transcript.to-end(); }
     public function to-start() { transcript.to-start(); }
@@ -818,11 +831,18 @@ export component Main inherits Window {
                 border-color: Theme.line-rest;
                 animate y { duration: 170ms; easing: ease-out; }
                 TouchArea { }
-                if root.dialog == "image": Image {
+                if root.dialog == "image": PagedView {
+                    by: root.dialog-by; step: root.dialog-step;
                     width: parent.width - 24px;
                     height: parent.height - 24px;
-                    source: root.picture;
-                    image-fit: contain;
+                    VerticalLayout {
+                        Image {
+                            width: min(root.picture.width * 1px, root.width - 88px);
+                            height: self.width * root.picture.height / max(1, root.picture.width);
+                            source: root.picture;
+                            image-fit: contain;
+                        }
+                    }
                 }
                 VerticalLayout {
                     visible: root.dialog != "image";
@@ -870,7 +890,8 @@ export component Main inherits Window {
                         vertical-stretch: 1;
                         background: Theme.raise;
                         border-radius: 12px;
-                        ScrollView {
+                        PagedView {
+                            by: root.dialog-by; step: root.dialog-step;
                             VerticalLayout {
                                 padding: 14px;
                                 Mono { text: root.shell-output; color: Theme.fg; }
@@ -881,7 +902,8 @@ export component Main inherits Window {
                         vertical-stretch: 1;
                         background: Theme.raise;
                         border-radius: 12px;
-                        ScrollView {
+                        PagedView {
+                            by: root.dialog-by; step: root.dialog-step;
                             VerticalLayout {
                                 padding: 14px;
                                 Mono { text: root.diff-text; color: Theme.fg; }
@@ -900,7 +922,8 @@ export component Main inherits Window {
                                 Words { text: root.aside-question; wrap: word-wrap; color: Theme.fg; }
                             }
                         }
-                        ScrollView {
+                        PagedView {
+                            by: root.dialog-by; step: root.dialog-step;
                             vertical-stretch: 1;
                             VerticalLayout {
                                 padding: 4px;

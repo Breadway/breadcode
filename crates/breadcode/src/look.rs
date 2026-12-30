@@ -28,7 +28,7 @@ fn is_light(c: Color) -> bool {
 }
 
 /// Use what Knead says about itself.
-pub fn from_knead(window: &Main, all: &Value) {
+pub fn from_knead(window: &Main, all: &Value, use_font: bool) {
     let theme = window.global::<Theme>();
     macro_rules! take {
         ($($name:literal $set:ident,)*) => {
@@ -43,7 +43,7 @@ pub fn from_knead(window: &Main, all: &Value) {
     if let Some(bg) = colour(&all["panel_colour"]) {
         theme.set_day(is_light(bg));
     }
-    if let Some(font) = all["font"].as_str() {
+    if use_font && let Some(font) = all["font"].as_str() {
         theme.set_font(font.into());
     }
 }
@@ -78,7 +78,7 @@ pub fn from_wallpaper(window: &Main) {
     }
 }
 
-/// Follow Knead for as long as it runs. Returns false if it is not there.
+/// Reconnect after Knead restarts. False means there is no display to follow.
 pub fn follow(tell: impl Fn(Value) + Send + 'static) -> bool {
     // Not every program is started by Knead, but all know its display.
     let guess = || {
@@ -94,25 +94,33 @@ pub fn follow(tell: impl Fn(Value) + Send + 'static) -> bool {
     else {
         return false;
     };
-    let Ok(mut stream) = UnixStream::connect(path) else {
-        return false;
-    };
-    // The answer to the first is the settings, and later ones come by themselves.
-    let asked = stream.write_all(b"{\"request\":\"settings\"}\n{\"request\":\"subscribe\"}\n");
-    if asked.is_err() {
-        return false;
-    }
     std::thread::spawn(move || {
-        for (n, line) in BufReader::new(stream).lines().enumerate() {
-            let Some(mut said) = line
-                .ok()
-                .and_then(|l| serde_json::from_str::<Value>(&l).ok())
-            else {
-                return;
-            };
-            if n == 0 || said["event"] == "settings" {
-                tell(said["data"].take());
+        use std::time::Duration;
+        let mut delay = 1;
+        loop {
+            if let Ok(mut stream) = UnixStream::connect(&path) {
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
+                if stream
+                    .write_all(b"{\"request\":\"settings\"}\n{\"request\":\"subscribe\"}\n")
+                    .is_ok()
+                {
+                    for (n, line) in BufReader::new(stream).lines().enumerate() {
+                        let Some(mut said) = line
+                            .ok()
+                            .and_then(|l| serde_json::from_str::<Value>(&l).ok())
+                        else {
+                            break;
+                        };
+                        delay = 1;
+                        if n == 0 || said["event"] == "settings" {
+                            tell(said["data"].take());
+                        }
+                    }
+                }
             }
+            std::thread::sleep(Duration::from_secs(delay));
+            delay = (delay * 2).min(30);
         }
     });
     true
