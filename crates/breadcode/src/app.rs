@@ -162,6 +162,8 @@ pub struct App {
     suggestion: usize,
     chosen: Vec<String>,
     escaped: Option<Instant>,
+    #[cfg(debug_assertions)]
+    positions: HashMap<String, (f32, f32)>,
     leader: bool,
     sidebar: bool,
     sessions_open: bool,
@@ -172,6 +174,10 @@ pub struct App {
     aside_question: String,
     aside_answer: String,
     btw_busy: bool,
+    pending_forms: HashSet<String>,
+    permission_details: HashMap<String, Option<String>>,
+    waiting_epoch: u64,
+    sending: HashSet<String>,
     suggest_files: bool,
     suggest_seq: u64,
     initial_session: Option<String>,
@@ -230,6 +236,23 @@ fn sessions(api: &Api, filter: &str) -> api::Result<Vec<Value>> {
             api::escape(&next)
         );
     }
+}
+
+fn shell_command<'a>(p: &'a Value, messages: &'a [Value]) -> Option<&'a str> {
+    let source = &p["source"];
+    let command = p["metadata"]["command"]
+        .as_str()
+        .or_else(|| p["metadata"]["input"]["command"].as_str())
+        .or_else(|| {
+            let mid = source["messageID"].as_str()?;
+            let tid = source["id"].as_str()?;
+            messages.iter().find(|m| m["id"] == mid)?["content"]
+                .as_array()?
+                .iter()
+                .find(|v| v["name"] == "shell" && v["id"] == tid)?["state"]["input"]["command"]
+                .as_str()
+        })?;
+    (!command.trim().is_empty()).then_some(command)
 }
 
 fn rich(markup: &str, plain: &str) -> StyledText {
@@ -365,6 +388,8 @@ impl App {
             suggestion: 0,
             chosen: Vec::new(),
             escaped: None,
+            #[cfg(debug_assertions)]
+            positions: HashMap::new(),
             leader: false,
             sidebar: true,
             sessions_open: true,
@@ -375,6 +400,10 @@ impl App {
             aside_question: String::new(),
             aside_answer: String::new(),
             btw_busy: false,
+            pending_forms: HashSet::new(),
+            permission_details: HashMap::new(),
+            waiting_epoch: 0,
+            sending: HashSet::new(),
             suggest_files: false,
             suggest_seq: 0,
             initial_session: session,
@@ -422,10 +451,19 @@ impl App {
         work: impl FnOnce(&Api) -> api::Result<T> + Send + 'static,
         then: impl FnOnce(&mut App, T) + Send + 'static,
     ) {
+        self.request(work, then, |app, e| app.say(&e.0));
+    }
+
+    fn request<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Api) -> api::Result<T> + Send + 'static,
+        then: impl FnOnce(&mut App, T) + Send + 'static,
+        failed: impl FnOnce(&mut App, api::Error) + Send + 'static,
+    ) {
         let api = self.api.clone();
         std::thread::spawn(move || match work(&api) {
             Ok(answer) => back(move |app| then(app, answer)),
-            Err(e) => back(move |app| app.say(&e.0)),
+            Err(e) => back(move |app| failed(app, e)),
         });
     }
 
@@ -559,32 +597,47 @@ impl App {
         );
     }
 
-    fn load_waiting(&self) {
+    fn load_waiting(&mut self) {
+        self.waiting_epoch += 1;
+        let epoch = self.waiting_epoch;
         let folder = self.folder_here();
-        self.ask(
+        self.refresh(
+            "waiting",
+            Self::load_waiting,
             move |api| {
                 // Each folder has its own pending requests.
                 let mut folders = vec![folder];
+                let mut locations = HashMap::new();
                 for s in sessions(api, "")? {
                     let at = text(&s["location"]["directory"]).to_owned();
                     if !folders.contains(&at) {
-                        folders.push(at);
+                        folders.push(at.clone());
                     }
+                    locations.insert(text(&s["id"]).to_owned(), at);
                 }
-                let (mut permissions, mut forms) = (Vec::new(), Vec::new());
-                for folder in &folders {
-                    let at = api::at(folder);
-                    if let Ok(found) = api.data(&format!("/api/permission/request?{at}")) {
-                        permissions.extend(found.as_array().cloned().unwrap_or_default());
-                    }
-                    if let Ok(found) = api.data(&format!("/api/form?{at}")) {
-                        forms.extend(found.as_array().cloned().unwrap_or_default());
-                    }
+                let mut snapshots = Vec::new();
+                for folder in folders {
+                    let at = api::at(&folder);
+                    let get = |path: &str| {
+                        api.data(&format!("/api/{path}?{at}"))
+                            .ok()?
+                            .as_array()
+                            .cloned()
+                    };
+                    snapshots.push((folder, get("permission/request"), get("form")));
                 }
-                Ok((permissions, forms))
+                Ok((locations, snapshots))
             },
-            |app, (permissions, forms)| {
-                app.asks.load(&permissions, &forms);
+            move |app, (locations, snapshots)| {
+                if app.waiting_epoch != epoch {
+                    app.load_waiting();
+                    return;
+                }
+                for (folder, permissions, forms) in snapshots {
+                    app.asks
+                        .reconcile(|id| locations.get(id) == Some(&folder), permissions, forms);
+                }
+                app.permission_details.clear();
                 app.draw();
             },
         );
@@ -1138,6 +1191,16 @@ impl App {
             }
         }
         let asked = self.asks.apply(event);
+        if asked
+            || matches!(
+                kind,
+                "permission.replied" | "form.replied" | "form.cancelled"
+            )
+        {
+            self.waiting_epoch += 1;
+            self.permission_details
+                .retain(|id, _| self.asks.permissions.iter().any(|p| p["id"] == *id));
+        }
         let about = session::about(event).map(str::to_owned);
         if let Some(id) = &about {
             match kind {
@@ -1510,7 +1573,8 @@ impl App {
         let prompt = format!(
             "The user asked a side question about the conversation so far. Answer directly and concisely in markdown from what you already know.\n\n{question}"
         );
-        self.ask(
+        let origin = id.clone();
+        self.request(
             move |api| {
                 api.post(
                     &format!("/api/session/{id}/generate"),
@@ -1519,6 +1583,9 @@ impl App {
             },
             move |app, made| {
                 app.btw_busy = false;
+                if app.here.as_ref() != Some(&origin) {
+                    return app.say("Side question finished in another session");
+                }
                 let answer = text(&made["data"]["text"]).to_owned();
                 if answer.trim().is_empty() {
                     return app.say("The model gave no side answer");
@@ -1531,6 +1598,10 @@ impl App {
                     ..Dialog::default()
                 };
                 app.show_dialog();
+            },
+            |app, e| {
+                app.btw_busy = false;
+                app.say(&e.0);
             },
         );
     }
@@ -1806,29 +1877,48 @@ impl App {
                 let patch = p["metadata"]["diff"]
                     .as_str()
                     .or_else(|| p["metadata"]["patch"].as_str());
-                let command = self
+                let request = text(&p["id"]).to_owned();
+                let session = text(&p["sessionID"]).to_owned();
+                let messages = self
                     .open
-                    .get(text(&p["sessionID"]))
-                    .and_then(|o| {
-                        o.session
-                            .messages
-                            .iter()
-                            .find(|m| m["id"] == p["source"]["messageID"])
-                    })
-                    .and_then(|m| m["content"].as_array())
-                    .and_then(|parts| {
-                        parts
-                            .iter()
-                            .find(|v| v["name"] == "shell" && v["id"] == p["source"]["id"])
-                    })
-                    .and_then(|v| v["state"]["input"]["command"].as_str());
-                ask.detail = match patch {
-                    Some(patch) => format!("{}\n{patch}", list(&p["resources"])).into(),
-                    None if action == "shell" && command.is_some() => {
-                        command.unwrap_or_default().into()
-                    }
-                    None => list(&p["resources"]).into(),
+                    .get(&session)
+                    .map_or(&[][..], |o| o.session.messages.as_slice());
+                let command = shell_command(p, messages)
+                    .or_else(|| self.permission_details.get(&request)?.as_deref());
+                ask.request = request.as_str().into();
+                ask.blocked = action == "shell" && command.is_none();
+                ask.detail = if action == "shell" {
+                    command
+                        .unwrap_or("Command unavailable. Approval disabled.")
+                        .into()
+                } else if let Some(diff) = patch {
+                    format!("{}\n{diff}", list(&p["resources"])).into()
+                } else {
+                    list(&p["resources"]).into()
                 };
+                if ask.blocked && !self.permission_details.contains_key(&request) {
+                    self.permission_details.insert(request.clone(), None);
+                    let pending = p.clone();
+                    self.ask(
+                        move |api| {
+                            let page = api.data(&format!(
+                                "/api/session/{session}/message?limit={PAGE}&order=desc"
+                            ))?;
+                            Ok(shell_command(
+                                &pending,
+                                page.as_array().map_or(&[][..], Vec::as_slice),
+                            )
+                            .map(str::to_owned))
+                        },
+                        move |app, detail| {
+                            if let Some(slot) = app.permission_details.get_mut(&request) {
+                                *slot = detail;
+                                app.draw_asks();
+                                app.record();
+                            }
+                        },
+                    );
+                }
                 ask.why = text(&p["message"]).into();
                 ask.rule = list(&p["save"]).replace('\n', ", ").into();
             } else if let Some(form) = self.asks.form(id) {
@@ -1942,6 +2032,12 @@ impl App {
     #[cfg(not(debug_assertions))]
     fn record(&self) {}
 
+    #[cfg(debug_assertions)]
+    pub fn active_position(&mut self, id: String, x: f32, y: f32) {
+        self.positions.insert(id, (x, y));
+        self.record();
+    }
+
     /// For the window test: what is shown, written where BREADCODE_STATE says.
     #[cfg(debug_assertions)]
     fn record(&self) {
@@ -1975,6 +2071,8 @@ impl App {
             "active": self.active_items().iter().map(|a| json!({"kind": a.kind.as_str(), "id": a.id.as_str(), "title": a.title.as_str(), "note": a.note.as_str()})).collect::<Vec<_>>(),
             "shell_output": self.shell_output,
             "sessions_open": self.sessions_open,
+            "leader":self.leader,
+            "positions":self.positions,
             "following": ui.get_following(),
             "at_end": ui.get_at_end(),
             "nav": ui.get_nav().iter().map(|n| json!({"kind": n.kind.as_str(), "id": n.id.as_str(), "title": n.title.as_str()})).collect::<Vec<_>>(),
@@ -2253,7 +2351,12 @@ impl App {
     fn send(&mut self) {
         self.hide_suggestions();
         let Some(ui) = self.ui.upgrade() else { return };
-        let said = ui.get_draft().trim().to_owned();
+        let draft = ui.get_draft().to_string();
+        let said = draft.trim().to_owned();
+        let key = self.here.clone().unwrap_or_default();
+        if self.sending.contains(&key) {
+            return self.say("Still sending the previous message");
+        }
         if said.is_empty() && self.attached.is_empty() {
             return;
         }
@@ -2264,7 +2367,6 @@ impl App {
                 .and_then(|id| self.asks.form(id))
                 .cloned()
         {
-            ui.set_draft(SharedString::new());
             return self.answered(&form, Value::String(said));
         }
         self.history.push(said.clone());
@@ -2299,8 +2401,9 @@ impl App {
         } else {
             (Then::Send, said)
         };
-        let files: Vec<Value> = std::mem::take(&mut self.attached)
-            .into_iter()
+        let attachments = std::mem::take(&mut self.attached);
+        let files: Vec<Value> = attachments
+            .iter()
             .map(|(uri, name)| json!({"uri": uri, "name": name}))
             .collect();
         let skill = matches!(&then.0, Then::Command(n) if !self.commands.iter().any(|c| c["name"] == n.as_str()));
@@ -2308,7 +2411,11 @@ impl App {
         let folder = self.folder_here();
         let agent = self.agent_here();
         let model = self.model_here();
-        self.ask(
+        self.sending.insert(key.clone());
+        let success_key = key.clone();
+        let created = std::sync::Arc::new(std::sync::OnceLock::new());
+        let retry = created.clone();
+        self.request(
             move |api| {
                 let id = match here {
                     Some(id) => id,
@@ -2318,7 +2425,13 @@ impl App {
                             body["model"] = model;
                         }
                         let made = api.post("/api/session", &body)?;
-                        text(&made["data"]["id"]).to_owned()
+                        let id = made["data"]["id"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| api::Error("Missing session ID".into()))?
+                            .to_owned();
+                        let _ = created.set(id.clone());
+                        id
                     }
                 };
                 let (kind, said) = then;
@@ -2340,7 +2453,12 @@ impl App {
                 };
                 Ok(id)
             },
-            |app, id| {
+            move |app, id| {
+                app.sending.remove(&success_key);
+                if app.here.as_deref().unwrap_or_default() != success_key {
+                    app.load_list();
+                    return;
+                }
                 if app.here.is_none() {
                     app.drafts.remove("");
                     if let Some(ui) = app.ui.upgrade() {
@@ -2354,6 +2472,42 @@ impl App {
                 if let Some(ui) = app.ui.upgrade() {
                     ui.invoke_to_end();
                 }
+            },
+            move |app, e| {
+                app.sending.remove(&key);
+                if app.here.as_deref().unwrap_or_default() == key {
+                    app.keep_draft();
+                }
+                let newer = app.drafts.entry(key.clone()).or_default();
+                if !newer.is_empty() {
+                    newer.insert(0, '\n');
+                }
+                newer.insert_str(0, &draft);
+                app.draft_files
+                    .entry(key.clone())
+                    .or_default()
+                    .splice(..0, attachments);
+                if app.here.as_deref().unwrap_or_default() == key {
+                    app.show_draft();
+                }
+                if let Some(id) = retry.get() {
+                    app.load_list();
+                    if app.here.is_none() {
+                        app.keep_draft();
+                        if let Some(saved) = app.drafts.remove("") {
+                            app.drafts.insert(id.clone(), saved);
+                        }
+                        if let Some(files) = app.draft_files.remove("") {
+                            app.draft_files.insert(id.clone(), files);
+                        }
+                        if let Some(ui) = app.ui.upgrade() {
+                            ui.set_draft(SharedString::new());
+                        }
+                        app.go(id);
+                    }
+                }
+                app.say(&format!("Send failed; draft restored: {}", e.0));
+                app.draw();
             },
         );
         self.draw_prompt();
@@ -2372,6 +2526,15 @@ impl App {
             text(&request["sessionID"]).to_owned(),
             text(&request["id"]).to_owned(),
         );
+        if decision != "reject"
+            && self.ui.upgrade().is_none_or(|ui| {
+                let shown = ui.get_ask();
+                shown.blocked || shown.request.as_str() != id
+            })
+        {
+            return self.say("Review the command before approving");
+        }
+        self.waiting_epoch += 1;
         // Gone at once, so that a second press cannot answer the next one.
         self.asks.answered(&id);
         let decision = decision.to_owned();
@@ -2437,24 +2600,57 @@ impl App {
         let fields = form["fields"].as_array().cloned().unwrap_or_default();
         let id = text(&form["id"]).to_owned();
         if answers.len() < fields.len() {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_draft(SharedString::new());
+            }
             self.drafts.insert(id, Value::from(answers).to_string());
             return self.draw_asks();
         }
-        self.drafts.remove(&id);
         let all: serde_json::Map<String, Value> = fields
             .iter()
             .zip(answers)
             .map(|(f, a)| (text(&f["key"]).to_owned(), a))
             .collect();
         let session = text(&form["sessionID"]).to_owned();
-        self.asks.answered(&id);
-        self.tell(move |api| {
-            api.post(
-                &format!("/api/session/{session}/form/{id}/reply"),
-                &json!({"answer": all}),
-            )
-        });
-        self.draw();
+        self.submit_form(session, id, Some(json!({"answer":all})));
+    }
+
+    fn submit_form(&mut self, session: String, id: String, body: Option<Value>) {
+        if !self.pending_forms.insert(id.clone()) {
+            return;
+        }
+        let path = format!("/api/session/{session}/form/{id}");
+        let failed = id.clone();
+        let typed = body
+            .as_ref()
+            .and_then(|_| self.ui.upgrade())
+            .map(|ui| ui.get_draft().to_string());
+        let here = self.here.clone();
+        self.request(
+            move |api| match body {
+                Some(b) => api.post(&format!("{path}/reply"), &b),
+                None => api.delete(&path),
+            },
+            move |app, _| {
+                app.pending_forms.remove(&id);
+                app.drafts.remove(&id);
+                app.waiting_epoch += 1;
+                app.asks.answered(&id);
+                if app.here == here
+                    && let Some(ui) = app.ui.upgrade()
+                    && typed.as_deref() == Some(ui.get_draft().as_str())
+                {
+                    ui.set_draft(SharedString::new());
+                }
+                app.draw();
+            },
+            move |app, e| {
+                app.pending_forms.remove(&failed);
+                app.say(&e.0);
+                app.load_waiting();
+                app.draw();
+            },
+        );
     }
 
     fn set_guard(&mut self, mode: &str) {
@@ -3221,9 +3417,7 @@ impl App {
                         text(&form["sessionID"]).to_owned(),
                         text(&form["id"]).to_owned(),
                     );
-                    self.asks.answered(&id);
-                    self.tell(move |api| api.delete(&format!("/api/session/{session}/form/{id}")));
-                    self.draw();
+                    self.submit_form(session, id, None);
                 }
             }
             "dequeue" => {
@@ -3383,6 +3577,7 @@ impl App {
             } else {
                 SharedString::new()
             });
+            self.record();
         }
     }
 
@@ -3452,7 +3647,7 @@ impl App {
             let n = self.suggestions.len();
             if is(Key::Escape) {
                 self.hide_suggestions();
-                ui.set_draft(SharedString::new());
+                self.record();
                 return true;
             }
             if is(Key::UpArrow) || is(Key::DownArrow) {
@@ -3840,6 +4035,15 @@ mod tests {
         assert!(requests.finish("shells"));
         assert!(requests.begin("shells"));
         assert!(!requests.finish("shells"));
+    }
+    #[test]
+    fn command_requires_matching_source() {
+        let p = json!({"source":{"messageID":"m","id":"t"},"resources":["shell *"]});
+        assert_eq!(shell_command(&p, &[]), None);
+        let messages = [
+            json!({"id":"m","content":[{"name":"shell","id":"other","state":{"input":{"command":"wrong"}}},{"name":"shell","id":"t","state":{"input":{"command":"echo test"}}}]}),
+        ];
+        assert_eq!(shell_command(&p, &messages), Some("echo test"));
     }
 
     #[test]

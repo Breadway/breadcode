@@ -25,6 +25,7 @@ CALLS = {
     "question": ("question", QUESTION),
     "picture": ("read", {"path": "picture.png"}),
     "background": ("shell", {"command": "sleep 6; echo finished in the background"}),
+    "child approval": ("subagent", {"agent": "general", "description": "Child permission", "prompt": "please run it"}),
     "start a child": ("subagent", {"agent": "general", "description": "Active child", "prompt": "slow 180"}),
     "write a file": ("write", {"path": os.path.join(os.environ.get("RUN", "/tmp"), "work", "created.txt"), "content": "one\ntwo\n"}),
 }

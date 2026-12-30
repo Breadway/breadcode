@@ -21,6 +21,8 @@ export struct UiRow {
 
 export global Do {
     callback run(string, string);
+    in property <bool> testing;
+    callback active-position(string, float, float);
     // True if the key has been used.
     callback key(string, bool, bool, bool) -> bool;
 }
