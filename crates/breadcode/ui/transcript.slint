@@ -236,10 +236,16 @@ component Line inherits Rectangle {
             padding-top: 4px;
             padding-bottom: 6px;
             Rectangle {
-                width: min(data.picture.width * 1px, min(640px, root.width - 48px));
+                width: min(data.picture.width > 0 ? data.picture.width * 1px : 180px, min(640px, root.width - 48px));
                 height: data.picture.width > 0 ? self.width * data.picture.height / data.picture.width : 24px;
                 border-radius: Theme.control;
                 clip: true;
+                Timer {
+                    running: data.picture.width == 0;
+                    interval: 120ms;
+                    triggered => { self.running = false; Do.run("thumbnail", data.key); }
+                }
+                if data.picture.width == 0: Note { text: "Image (click to load)"; }
                 Image { width: 100%; height: 100%; source: data.picture; image-fit: contain; }
                 Press { label: "Enlarge the image"; clicked => { Do.run("picture", data.key); } }
             }
@@ -284,6 +290,13 @@ export component Transcript inherits Rectangle {
     property <int> heading: 0;
     property <length> last-y;
 
+    public function jump(index: int) {
+        settle.running = false;
+        root.moving = false;
+        root.heading = 0;
+        root.stick = false;
+        list.ensure-row-visible(index, ScrollBehavior.instant);
+    }
     public function to-end() {
         root.moving = false;
         root.stick = true;

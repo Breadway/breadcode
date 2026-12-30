@@ -182,6 +182,11 @@ pub struct App {
     suggest_seq: u64,
     initial_session: Option<String>,
     dirty: bool,
+    streaming_only: bool,
+    image_queue: std::collections::VecDeque<String>,
+    decoding: Option<String>,
+    image_order: std::collections::VecDeque<String>,
+    zoom: Option<String>,
     toast_timer: slint::Timer,
     redraw_timer: slint::Timer,
     limits_timer: slint::Timer,
@@ -253,6 +258,28 @@ fn shell_command<'a>(p: &'a Value, messages: &'a [Value]) -> Option<&'a str> {
                 .as_str()
         })?;
     (!command.trim().is_empty()).then_some(command)
+}
+
+fn decode_picture(uri: &str) -> Option<image::RgbaImage> {
+    let data = uri.split_once(',').map_or(uri, |u| u.1);
+    let bytes = BASE64_STANDARD.decode(data).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    Some(
+        if image.width() > 1200 || image.height() > 1200 {
+            image.thumbnail(1200, 1200)
+        } else {
+            image
+        }
+        .to_rgba8(),
+    )
 }
 
 fn rich(markup: &str, plain: &str) -> StyledText {
@@ -408,6 +435,11 @@ impl App {
             suggest_seq: 0,
             initial_session: session,
             dirty: false,
+            streaming_only: false,
+            image_queue: Default::default(),
+            decoding: None,
+            image_order: Default::default(),
+            zoom: None,
             toast_timer: slint::Timer::default(),
             redraw_timer: slint::Timer::default(),
             limits_timer: slint::Timer::default(),
@@ -937,8 +969,8 @@ impl App {
     }
 
     /// Child sessions, grandchildren too.
-    fn descendants(&self, parent: &str) -> Vec<Value> {
-        let mut out: Vec<Value> = Vec::new();
+    fn descendants(&self, parent: &str) -> Vec<&Value> {
+        let mut out: Vec<&Value> = Vec::new();
         let mut roots = vec![parent.to_owned()];
         while let Some(up) = roots.pop() {
             for s in &self.sessions {
@@ -946,14 +978,14 @@ impl App {
                     && !out.iter().any(|have| have["id"] == s["id"])
                 {
                     roots.push(text(&s["id"]).to_owned());
-                    out.push(s.clone());
+                    out.push(s);
                 }
             }
         }
         if out.is_empty()
             && let Some(open) = self.open.get(parent)
         {
-            out.extend(open.children.iter().cloned());
+            out.extend(open.children.iter());
         }
         out
     }
@@ -1255,6 +1287,22 @@ impl App {
         } else if change != Change::Nothing
             || about.is_some() && kind.starts_with("session.execution")
         {
+            let delta = matches!(kind, "session.text.delta" | "session.reasoning.delta");
+            if delta && about != self.here {
+                return;
+            }
+            let tail = delta
+                && self
+                    .here
+                    .as_ref()
+                    .and_then(|id| self.open.get(id))
+                    .is_some_and(|o| {
+                        o.session
+                            .messages
+                            .last()
+                            .is_some_and(|m| m["id"] == event["data"]["assistantMessageID"])
+                    });
+            self.streaming_only = tail && (!self.dirty || self.streaming_only);
             self.draw_soon();
         }
     }
@@ -1268,7 +1316,22 @@ impl App {
         self.redraw_timer.start(
             slint::TimerMode::SingleShot,
             Duration::from_millis(40),
-            || with(App::draw),
+            || {
+                with(|app| {
+                    if !app.dirty {
+                        return;
+                    }
+                    if app.streaming_only
+                        && let Some(ui) = app.ui.upgrade()
+                    {
+                        app.dirty = false;
+                        app.draw_rows(&ui, true);
+                        app.record();
+                    } else {
+                        app.draw();
+                    }
+                })
+            },
         );
     }
 
@@ -1287,30 +1350,82 @@ impl App {
         );
     }
 
-    fn picture(&mut self, key: &str) -> slint::Image {
-        if let Some(have) = self.pictures.get(key) {
-            return have.clone();
-        }
-        let decoded = self.image_data(key).and_then(|uri| {
-            let data = uri.split_once(',').map_or(uri.as_str(), |u| u.1);
-            let bytes = BASE64_STANDARD.decode(data).ok()?;
-            let image = image::load_from_memory(&bytes).ok()?;
-            let image = if image.width() > 1600 || image.height() > 1600 {
-                image.thumbnail(1600, 1600)
-            } else {
-                image
+    // Queue keys only. A single worker decodes the next visible bitmap; the
+    // model must release evicted handles too or the cache limit has no effect.
+    fn queue_image(&mut self, key: &str) {
+        if let Some(image) = self.pictures.get(key) {
+            if self.zoom.as_deref() == Some(key)
+                && let Some(ui) = self.ui.upgrade()
+            {
+                ui.set_picture(image.clone());
             }
-            .to_rgba8();
-            let buffer =
-                slint::SharedPixelBuffer::clone_from_slice(&image, image.width(), image.height());
-            Some(slint::Image::from_rgba8(buffer))
-        });
-        let image = decoded.unwrap_or_default();
-        self.pictures.insert(key.to_owned(), image.clone());
-        image
+            return;
+        }
+        if self.decoding.as_deref() != Some(key) && !self.image_queue.iter().any(|k| k == key) {
+            self.image_queue.push_back(key.to_owned());
+        }
+        self.decode_next();
     }
 
-    /// The data of the image a row stands for: "message#n" or "message:part#n".
+    fn decode_next(&mut self) {
+        if self.decoding.is_some() {
+            return;
+        }
+        while let Some(key) = self.image_queue.pop_front() {
+            let Some(uri) = self.image_data(&key) else {
+                continue;
+            };
+            self.decoding = Some(key.clone());
+            let session = self.here.clone();
+            std::thread::spawn(move || {
+                let decoded = decode_picture(&uri);
+                back(move |app| {
+                    app.decoding = None;
+                    if app.here == session {
+                        if let Some(bitmap) = decoded {
+                            let buffer = slint::SharedPixelBuffer::clone_from_slice(
+                                &bitmap,
+                                bitmap.width(),
+                                bitmap.height(),
+                            );
+                            let picture = slint::Image::from_rgba8(buffer);
+                            if app.image_order.len() >= 12
+                                && let Some(old) = app.image_order.pop_front()
+                            {
+                                app.pictures.remove(&old);
+                                app.set_bitmap(&old, slint::Image::default());
+                            }
+                            app.image_order.push_back(key.clone());
+                            app.pictures.insert(key.clone(), picture.clone());
+                            app.set_bitmap(&key, picture.clone());
+                            if app.zoom.as_ref() == Some(&key)
+                                && let Some(ui) = app.ui.upgrade()
+                            {
+                                ui.set_picture(picture);
+                            }
+                        } else {
+                            app.say("Could not decode image. Click to retry.");
+                        }
+                    }
+                    app.decode_next();
+                });
+            });
+            break;
+        }
+    }
+
+    fn set_bitmap(&self, key: &str, image: slint::Image) {
+        if let Some(n) = self
+            .rows
+            .iter()
+            .position(|r| r.kind == "image" && r.key == key)
+            && let Some(mut row) = self.model_rows.row_data(n)
+        {
+            row.picture = image;
+            self.model_rows.set_row_data(n, row);
+        }
+    }
+
     fn image_data(&self, key: &str) -> Option<String> {
         let (at, n) = key.rsplit_once('#')?;
         let n: usize = n.parse().ok()?;
@@ -1342,7 +1457,7 @@ impl App {
             )
     }
 
-    fn draw_rows(&mut self, ui: &Main) {
+    fn draw_rows(&mut self, ui: &Main, incremental: bool) {
         let accent = ui.global::<Theme>().get_accent();
         let accent = format!(
             "#{:02x}{:02x}{:02x}",
@@ -1351,9 +1466,24 @@ impl App {
             accent.blue()
         );
         let open = self.here.as_ref().and_then(|id| self.open.get(id));
+        // Keep the immutable prefix in both Rust and Slint during token delivery.
+        let (start, offset) =
+            open.filter(|o| incremental && o.session.reverted.is_none())
+                .and_then(|o| {
+                    let n = o
+                        .session
+                        .messages
+                        .iter()
+                        .rposition(|m| m["type"] == "user")?;
+                    let r = self.rows.iter().rposition(|r| {
+                        r.kind == "prompt" && o.session.messages[n]["id"] == r.key
+                    })?;
+                    Some((n, r))
+                })
+                .unwrap_or_default();
         let mut rows = Vec::new();
         if let Some(open) = open {
-            if open.older.is_some() {
+            if offset == 0 && open.older.is_some() {
                 rows.push(Row {
                     kind: "earlier",
                     ..Row::default()
@@ -1364,12 +1494,13 @@ impl App {
                 accent: &accent,
                 detail: self.detail,
             };
-            rows.extend(view::rows(&open.session, &show, &|m| {
+            rows.extend(view::rows_from(&open.session, start, &show, &|m| {
                 Self::name_of(&self.models, m)
             }));
         }
         // Only what changed is replaced, so that the view stays where it is.
-        for (n, row) in rows.iter().enumerate() {
+        for (index, row) in rows.iter().enumerate() {
+            let n = offset + index;
             if self.rows.get(n) == Some(row) {
                 continue;
             }
@@ -1379,7 +1510,7 @@ impl App {
                 StyledText::default()
             };
             let picture = if row.kind == "image" {
-                self.picture(&row.key)
+                self.pictures.get(&row.key).cloned().unwrap_or_default()
             } else {
                 slint::Image::default()
             };
@@ -1411,10 +1542,11 @@ impl App {
                 self.model_rows.push(shown);
             }
         }
-        while self.model_rows.row_count() > rows.len() {
+        while self.model_rows.row_count() > offset + rows.len() {
             self.model_rows.remove(self.model_rows.row_count() - 1);
         }
-        self.rows = rows;
+        self.rows.truncate(offset);
+        self.rows.extend(rows);
     }
 
     fn state_of(&self, id: &str) -> i32 {
@@ -1987,7 +2119,7 @@ impl App {
         ui.set_tabs(model_of(tabs));
         ui.set_nav(model_of(self.nav_rows()));
         ui.set_show_sessions(self.sessions_open);
-        self.draw_rows(&ui);
+        self.draw_rows(&ui, false);
         let fresh = self.here.as_ref().is_none_or(|id| {
             self.open
                 .get(id)
@@ -2142,6 +2274,9 @@ impl App {
         keep_tabs(&self.tabs);
         self.unfolded.clear();
         self.pictures.clear();
+        self.image_order.clear();
+        self.image_queue.clear();
+        self.zoom = None;
         self.rows.clear();
         self.model_rows.set_vec(Vec::new());
         self.chosen.clear();
@@ -2161,6 +2296,10 @@ impl App {
         self.agent = self.agent_here();
         self.model = self.model_here();
         self.here = None;
+        self.pictures.clear();
+        self.image_order.clear();
+        self.image_queue.clear();
+        self.zoom = None;
         self.shells.clear();
         self.shell_open = None;
         self.rows.clear();
@@ -2852,6 +2991,10 @@ impl App {
     }
 
     fn shut(&mut self) {
+        self.zoom = None;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_picture(slint::Image::default());
+        }
         self.dialog = Dialog::default();
         self.shell_open = None;
         self.shell_output.clear();
@@ -2889,8 +3032,15 @@ impl App {
                 }
             }
             Act::Jump(key) => {
-                self.unfolded.insert(key);
-                self.draw();
+                if let Some(index) = self
+                    .rows
+                    .iter()
+                    .position(|r| r.kind == "prompt" && r.key == key)
+                    && let Some(ui) = self.ui.upgrade()
+                {
+                    ui.invoke_jump(index as i32);
+                    self.record();
+                }
             }
         }
     }
@@ -3161,8 +3311,11 @@ impl App {
             "link" if arg.starts_with("https://") || arg.starts_with("http://") => {
                 launch("xdg-open", &[arg])
             }
+            "thumbnail" => self.queue_image(arg),
             "picture" => {
-                let picture = self.picture(arg);
+                self.zoom = Some(arg.into());
+                self.queue_image(arg);
+                let picture = self.pictures.get(arg).cloned().unwrap_or_default();
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_picture(picture);
                 }

@@ -589,6 +589,7 @@ export component Main inherits Window {
     public function focus-dialog() { search.focus(); }
     public function focus-keys() { keys.focus(); }
     public function set-cursor(at: int) { composer.set-cursor(at); }
+    public function jump(index: int) { transcript.jump(index); }
     public function to-end() { transcript.to-end(); }
     public function to-start() { transcript.to-start(); }
     public function page(by: float) { transcript.page(by); }
