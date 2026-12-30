@@ -89,9 +89,10 @@ fn run(folder: Option<PathBuf>, session: Option<String>) -> Result<(), String> {
         }
     }
     let weak = ui.as_weak();
+    let use_font = config.appearance.font.is_empty();
     look::follow(move |settings| {
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            look::from_knead(&ui, &settings);
+            look::from_knead(&ui, &settings, use_font);
             app::with(app::App::draw);
         });
     });

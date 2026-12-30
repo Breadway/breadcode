@@ -92,7 +92,31 @@ enum Act {
     Jump(String),
 }
 
+#[derive(Default)]
+struct Refreshes {
+    running: HashSet<&'static str>,
+    dirty: HashSet<&'static str>,
+}
+
+impl Refreshes {
+    fn begin(&mut self, key: &'static str) -> bool {
+        if self.running.insert(key) {
+            true
+        } else {
+            self.dirty.insert(key);
+            false
+        }
+    }
+    fn finish(&mut self, key: &'static str) -> bool {
+        self.running.remove(key);
+        self.dirty.remove(key)
+    }
+}
+
 pub struct App {
+    catalogue_folder: Option<String>,
+    refreshes: Refreshes,
+    shell_refresh: slint::Timer,
     ui: slint::Weak<Main>,
     api: Api,
     config: Config,
@@ -134,6 +158,11 @@ pub struct App {
     drafts: HashMap<String, String>,
     history: Vec<String>,
     history_at: Option<usize>,
+    history_draft: String,
+    wide_panels: (bool, bool),
+    leader_timeout: slint::Timer,
+    selections: std::sync::mpsc::Sender<(String, Value)>,
+    todos_read_only: bool,
     suggestions: Vec<Item>,
     suggestion: usize,
     chosen: Vec<String>,
@@ -158,6 +187,11 @@ pub struct App {
     suggest_seq: u64,
     initial_session: Option<String>,
     dirty: bool,
+    streaming_only: bool,
+    image_queue: std::collections::VecDeque<String>,
+    decoding: Option<String>,
+    image_order: std::collections::VecDeque<String>,
+    zoom: Option<String>,
     toast_timer: slint::Timer,
     redraw_timer: slint::Timer,
     limits_timer: slint::Timer,
@@ -229,6 +263,28 @@ fn shell_command<'a>(p: &'a Value, messages: &'a [Value]) -> Option<&'a str> {
                 .as_str()
         })?;
     (!command.trim().is_empty()).then_some(command)
+}
+
+fn decode_picture(uri: &str) -> Option<image::RgbaImage> {
+    let data = uri.split_once(',').map_or(uri, |u| u.1);
+    let bytes = BASE64_STANDARD.decode(data).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    Some(
+        if image.width() > 1200 || image.height() > 1200 {
+            image.thumbnail(1200, 1200)
+        } else {
+            image
+        }
+        .to_rgba8(),
+    )
 }
 
 fn rich(markup: &str, plain: &str) -> StyledText {
@@ -320,7 +376,25 @@ impl App {
         let folder = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| home());
+        let (selections, rx) = std::sync::mpsc::channel::<(String, Value)>();
+        let server = api.clone();
+        std::thread::spawn(move || {
+            for (path, body) in rx {
+                if let Err(e) = server.post(&path, &body) {
+                    back(move |app| {
+                        app.say(&e.0);
+                        app.load_list();
+                    });
+                }
+            }
+        });
+        let (todos, trouble) = load_todos();
         let app = App {
+            selections,
+            history_draft: String::new(),
+            wide_panels: (config.window.details, config.window.sidebar),
+            leader_timeout: slint::Timer::default(),
+            todos_read_only: trouble.is_some(),
             ui: ui.as_weak(),
             api,
             config,
@@ -355,6 +429,9 @@ impl App {
             attached: Vec::new(),
             draft_files: HashMap::new(),
             drafts: HashMap::new(),
+            catalogue_folder: None,
+            refreshes: Refreshes::default(),
+            shell_refresh: slint::Timer::default(),
             history: Vec::new(),
             history_at: None,
             suggestions: Vec::new(),
@@ -368,7 +445,7 @@ impl App {
             sessions_open: true,
             narrow: false,
             collapsed: HashSet::new(),
-            todos: load_todos(),
+            todos,
             diff_text: String::new(),
             aside_question: String::new(),
             aside_answer: String::new(),
@@ -381,6 +458,11 @@ impl App {
             suggest_seq: 0,
             initial_session: session,
             dirty: false,
+            streaming_only: false,
+            image_queue: Default::default(),
+            decoding: None,
+            image_order: Default::default(),
+            zoom: None,
             toast_timer: slint::Timer::default(),
             redraw_timer: slint::Timer::default(),
             limits_timer: slint::Timer::default(),
@@ -413,6 +495,9 @@ impl App {
                 }
             });
             app.listen();
+            if let Some(e) = trouble {
+                app.say(&e);
+            }
             app.look_around();
             app.draw();
         });
@@ -486,10 +571,42 @@ impl App {
         }
     }
 
-    fn load_list(&self) {
+    // One worker per resource. A burst queues only one follow-up, even on failure.
+    fn refresh<T: Send + 'static>(
+        &mut self,
+        key: &'static str,
+        reload: fn(&mut App),
+        work: impl FnOnce(&Api) -> api::Result<T> + Send + 'static,
+        apply: impl FnOnce(&mut App, T) + Send + 'static,
+    ) {
+        if !self.refreshes.begin(key) {
+            return;
+        }
         self.ask(
+            move |api| Ok(work(api)),
+            move |app, result| {
+                let again = app.refreshes.finish(key);
+                if again && !matches!(key, "output" | "shells") {
+                    reload(app);
+                    return;
+                }
+                match result {
+                    Ok(value) => apply(app, value),
+                    Err(e) => app.say(&e.0),
+                }
+                if again && key == "shells" {
+                    reload(app);
+                }
+            },
+        );
+    }
+
+    fn load_list(&mut self) {
+        self.refresh(
+            "list",
+            Self::load_list,
             |api| {
-                let list = api.data("/api/session?limit=200&order=desc")?;
+                let list = sessions(api, "")?;
                 let active = api.data("/api/session/active")?;
                 Ok((list, active))
             },
@@ -498,7 +615,7 @@ impl App {
                     .as_object()
                     .map(|o| o.keys().cloned().collect())
                     .unwrap_or_default();
-                let all = list.as_array().cloned().unwrap_or_default();
+                let all = list;
                 app.sessions = all.clone();
                 for one in &all {
                     if let Some(parent) = one["parentID"].as_str() {
@@ -509,11 +626,12 @@ impl App {
                     .into_iter()
                     .filter(|s| s["parentID"].is_null())
                     .collect();
+                app.sync_folder();
                 crate::ipc::write_sessions(&app.list);
                 // Open the session asked for, or what was open before, once.
                 if !app.restored && app.tabs.is_empty() && app.here.is_none() {
                     app.restored = true;
-                    let known = |id: &String| app.list.iter().any(|s| s["id"] == id.as_str());
+                    let known = |id: &String| app.sessions.iter().any(|s| s["id"] == id.as_str());
                     let asked = app.initial_session.take().filter(known);
                     let mut kept: Vec<String> = kept_tabs().into_iter().filter(known).collect();
                     if kept.is_empty() {
@@ -541,7 +659,9 @@ impl App {
         self.waiting_epoch += 1;
         let epoch = self.waiting_epoch;
         let folder = self.folder_here();
-        self.ask(
+        self.refresh(
+            "waiting",
+            Self::load_waiting,
             move |api| {
                 // Each folder has its own pending requests.
                 let mut folders = vec![folder];
@@ -568,6 +688,7 @@ impl App {
             },
             move |app, (locations, snapshots)| {
                 if app.waiting_epoch != epoch {
+                    app.load_waiting();
                     return;
                 }
                 for (folder, permissions, forms) in snapshots {
@@ -580,9 +701,30 @@ impl App {
         );
     }
 
-    fn load_catalogue(&self) {
-        let at = api::at(&self.folder_here());
-        self.ask(
+    fn sync_folder(&mut self) {
+        if self.catalogue_folder.as_ref() != Some(&self.folder_here()) {
+            self.shells.clear();
+            self.load_catalogue();
+            self.load_shells();
+        }
+    }
+
+    fn load_catalogue(&mut self) {
+        let folder = self.folder_here();
+        if self.catalogue_folder.as_ref() != Some(&folder) {
+            self.catalogue_folder = Some(folder.clone());
+            self.models.clear();
+            self.providers.clear();
+            self.agents.clear();
+            self.commands.clear();
+            self.skills.clear();
+            self.mcp.clear();
+            self.hide_suggestions();
+        }
+        let at = api::at(&folder);
+        self.refresh(
+            "catalogue",
+            Self::load_catalogue,
             move |api| {
                 let get = |what: &str| api.data(&format!("/api/{what}?{at}")).unwrap_or_default();
                 Ok([
@@ -595,7 +737,10 @@ impl App {
                     get("model/default"),
                 ])
             },
-            |app, [models, providers, agents, commands, skills, mcp, default]| {
+            move |app, [models, providers, agents, commands, skills, mcp, default]| {
+                if app.folder_here() != folder {
+                    return;
+                }
                 let list = |v: Value| v.as_array().cloned().unwrap_or_default();
                 app.models = list(models);
                 app.providers = list(providers)
@@ -626,7 +771,10 @@ impl App {
     }
 
     /// Subscription limits come from the usage-limits plugin and OpenCode.
-    fn load_limits(&self) {
+    fn load_limits(&mut self) {
+        if !self.refreshes.begin("limits") {
+            return;
+        }
         let api = self.api.clone();
         std::thread::spawn(move || {
             let mut all = Vec::new();
@@ -636,7 +784,10 @@ impl App {
             );
             let code = "import(process.argv[1]).then(m => m.collectLimits()).then(a => { console.log(JSON.stringify(a)); process.exit(0) })";
             if std::path::Path::new(&plugin).exists()
-                && let Ok(out) = Command::new("node").args(["-e", code, &plugin]).output()
+                && let Ok(out) = Command::new("timeout")
+                    .args(["-k", "2s", "20s", "node", "-e", code, &plugin])
+                    .output()
+                && out.status.success()
                 && let Ok(Value::Array(accounts)) = serde_json::from_slice(&out.stdout)
             {
                 for a in accounts {
@@ -681,6 +832,7 @@ impl App {
                 }
             }
             back(move |app| {
+                app.refreshes.finish("limits");
                 app.limits = all
                     .into_iter()
                     .map(|(account, status, name, resets, left, first)| Limit {
@@ -772,9 +924,7 @@ impl App {
                 let page = api.get(&format!(
                     "/api/session/{asked}/message?limit={PAGE}&order=desc"
                 ))?;
-                let children = api.data(&format!(
-                    "/api/session?parentID={asked}&limit=20&order=desc"
-                ))?;
+                let children = Value::Array(sessions(&api, &format!("&parentID={asked}"))?);
                 let guard = api
                     .rpc("jev-guard", "status", json!({"sessionID": asked}))
                     .ok();
@@ -845,8 +995,8 @@ impl App {
     }
 
     /// Child sessions, grandchildren too.
-    fn descendants(&self, parent: &str) -> Vec<Value> {
-        let mut out: Vec<Value> = Vec::new();
+    fn descendants(&self, parent: &str) -> Vec<&Value> {
+        let mut out: Vec<&Value> = Vec::new();
         let mut roots = vec![parent.to_owned()];
         while let Some(up) = roots.pop() {
             for s in &self.sessions {
@@ -854,23 +1004,25 @@ impl App {
                     && !out.iter().any(|have| have["id"] == s["id"])
                 {
                     roots.push(text(&s["id"]).to_owned());
-                    out.push(s.clone());
+                    out.push(s);
                 }
             }
         }
         if out.is_empty()
             && let Some(open) = self.open.get(parent)
         {
-            out.extend(open.children.iter().cloned());
+            out.extend(open.children.iter());
         }
         out
     }
 
-    fn load_shells(&self) {
+    fn load_shells(&mut self) {
         let folder = self.folder_here();
         let at = api::at(&folder);
         let asked_folder = folder.clone();
-        self.ask(
+        self.refresh(
+            "shells",
+            Self::load_shells,
             move |api| api.data(&format!("/api/shell?{at}")),
             move |app, value| {
                 // A later session may have moved on to a different folder.
@@ -919,7 +1071,9 @@ impl App {
         };
         let at = api::at(&folder);
         let asked = id.clone();
-        self.ask(
+        self.refresh(
+            "output",
+            Self::load_shell_output,
             move |api| api.data(&format!("/api/shell/{}/output?{at}", api::escape(&asked))),
             move |app, data| {
                 if app.dialog.kind != "shell"
@@ -1004,6 +1158,7 @@ impl App {
             None if info["parentID"].is_null() => self.list.insert(0, info),
             None => self.list.push(info),
         }
+        self.sync_folder();
         if again {
             self.load(id);
         } else if self.here.as_deref() == Some(id) {
@@ -1020,14 +1175,28 @@ impl App {
         let asked = id.clone();
         self.ask(
             move |api| {
-                api.get(&format!(
+                let result = api.get(&format!(
                     "/api/session/{asked}/message?limit={PAGE}&cursor={}",
                     api::escape(&cursor)
-                ))
+                ));
+                Ok((cursor, result))
             },
-            move |app, mut page| {
+            move |app, (cursor, result)| {
                 let Some(open) = app.open.get_mut(&id) else {
                     return;
+                };
+                let mut page = match result {
+                    Ok(page) if page["data"].is_array() => page,
+                    other => {
+                        open.older.get_or_insert(cursor);
+                        app.say(
+                            &other
+                                .err()
+                                .map_or_else(|| "Invalid message page".into(), |e| e.0),
+                        );
+                        app.draw();
+                        return;
+                    }
                 };
                 let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
                 open.older = page["cursor"]["next"]
@@ -1117,8 +1286,11 @@ impl App {
                     self.active.remove(id);
                     self.load_list();
                 }
+                "session.deleted" => {
+                    self.forget(id);
+                    self.load_list();
+                }
                 "session.created"
-                | "session.deleted"
                 | "session.renamed"
                 | "session.model.selected"
                 | "session.agent.selected"
@@ -1131,13 +1303,15 @@ impl App {
         }
         if matches!(
             kind,
-            "shell.created"
-                | "shell.exited"
-                | "shell.deleted"
-                | "experimental.job.updated"
-                | "session.tool.progress"
+            "shell.created" | "shell.exited" | "shell.deleted" | "experimental.job.updated"
         ) {
             self.load_shells();
+        } else if kind == "session.tool.progress" && !self.shell_refresh.running() {
+            self.shell_refresh.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(300),
+                || with(App::load_shells),
+            );
         }
         let change = about
             .as_ref()
@@ -1153,6 +1327,22 @@ impl App {
         } else if change != Change::Nothing
             || about.is_some() && kind.starts_with("session.execution")
         {
+            let delta = matches!(kind, "session.text.delta" | "session.reasoning.delta");
+            if delta && about != self.here {
+                return;
+            }
+            let tail = delta
+                && self
+                    .here
+                    .as_ref()
+                    .and_then(|id| self.open.get(id))
+                    .is_some_and(|o| {
+                        o.session
+                            .messages
+                            .last()
+                            .is_some_and(|m| m["id"] == event["data"]["assistantMessageID"])
+                    });
+            self.streaming_only = tail && (!self.dirty || self.streaming_only);
             self.draw_soon();
         }
     }
@@ -1166,7 +1356,22 @@ impl App {
         self.redraw_timer.start(
             slint::TimerMode::SingleShot,
             Duration::from_millis(40),
-            || with(App::draw),
+            || {
+                with(|app| {
+                    if !app.dirty {
+                        return;
+                    }
+                    if app.streaming_only
+                        && let Some(ui) = app.ui.upgrade()
+                    {
+                        app.dirty = false;
+                        app.draw_rows(&ui, true);
+                        app.record();
+                    } else {
+                        app.draw();
+                    }
+                })
+            },
         );
     }
 
@@ -1185,30 +1390,83 @@ impl App {
         );
     }
 
-    fn picture(&mut self, key: &str) -> slint::Image {
-        if let Some(have) = self.pictures.get(key) {
-            return have.clone();
-        }
-        let decoded = self.image_data(key).and_then(|uri| {
-            let data = uri.split_once(',').map_or(uri.as_str(), |u| u.1);
-            let bytes = BASE64_STANDARD.decode(data).ok()?;
-            let image = image::load_from_memory(&bytes).ok()?;
-            let image = if image.width() > 1600 || image.height() > 1600 {
-                image.thumbnail(1600, 1600)
-            } else {
-                image
+    // Queue keys only. A single worker decodes the next visible bitmap; the
+    // model must release evicted handles too or the cache limit has no effect.
+    fn queue_image(&mut self, key: &str) {
+        if let Some(image) = self.pictures.get(key) {
+            if self.zoom.as_deref() == Some(key)
+                && let Some(ui) = self.ui.upgrade()
+            {
+                ui.set_picture(image.clone());
             }
-            .to_rgba8();
-            let buffer =
-                slint::SharedPixelBuffer::clone_from_slice(&image, image.width(), image.height());
-            Some(slint::Image::from_rgba8(buffer))
-        });
-        let image = decoded.unwrap_or_default();
-        self.pictures.insert(key.to_owned(), image.clone());
-        image
+            return;
+        }
+        if self.decoding.as_deref() != Some(key) && !self.image_queue.iter().any(|k| k == key) {
+            self.image_queue.push_back(key.to_owned());
+        }
+        self.decode_next();
     }
 
-    /// The data of the image a row stands for: "message#n" or "message:part#n".
+    fn decode_next(&mut self) {
+        if self.decoding.is_some() {
+            return;
+        }
+        while let Some(key) = self.image_queue.pop_front() {
+            let Some(uri) = self.image_data(&key) else {
+                continue;
+            };
+            self.decoding = Some(key.clone());
+            let session = self.here.clone();
+            std::thread::spawn(move || {
+                let decoded = decode_picture(&uri);
+                back(move |app| {
+                    app.decoding = None;
+                    if app.here == session {
+                        if let Some(bitmap) = decoded {
+                            let buffer = slint::SharedPixelBuffer::clone_from_slice(
+                                &bitmap,
+                                bitmap.width(),
+                                bitmap.height(),
+                            );
+                            let picture = slint::Image::from_rgba8(buffer);
+                            if app.image_order.len() >= 12
+                                && let Some(old) = app.image_order.pop_front()
+                            {
+                                app.pictures.remove(&old);
+                                app.set_bitmap(&old, slint::Image::default());
+                            }
+                            app.image_order.push_back(key.clone());
+                            app.pictures.insert(key.clone(), picture.clone());
+                            app.set_bitmap(&key, picture.clone());
+                            app.record();
+                            if app.zoom.as_ref() == Some(&key)
+                                && let Some(ui) = app.ui.upgrade()
+                            {
+                                ui.set_picture(picture);
+                            }
+                        } else {
+                            app.say("Could not decode image. Click to retry.");
+                        }
+                    }
+                    app.decode_next();
+                });
+            });
+            break;
+        }
+    }
+
+    fn set_bitmap(&self, key: &str, image: slint::Image) {
+        if let Some(n) = self
+            .rows
+            .iter()
+            .position(|r| r.kind == "image" && r.key == key)
+            && let Some(mut row) = self.model_rows.row_data(n)
+        {
+            row.picture = image;
+            self.model_rows.set_row_data(n, row);
+        }
+    }
+
     fn image_data(&self, key: &str) -> Option<String> {
         let (at, n) = key.rsplit_once('#')?;
         let n: usize = n.parse().ok()?;
@@ -1240,7 +1498,7 @@ impl App {
             )
     }
 
-    fn draw_rows(&mut self, ui: &Main) {
+    fn draw_rows(&mut self, ui: &Main, incremental: bool) {
         let accent = ui.global::<Theme>().get_accent();
         let accent = format!(
             "#{:02x}{:02x}{:02x}",
@@ -1249,9 +1507,24 @@ impl App {
             accent.blue()
         );
         let open = self.here.as_ref().and_then(|id| self.open.get(id));
+        // Keep the immutable prefix in both Rust and Slint during token delivery.
+        let (start, offset) =
+            open.filter(|o| incremental && o.session.reverted.is_none())
+                .and_then(|o| {
+                    let n = o
+                        .session
+                        .messages
+                        .iter()
+                        .rposition(|m| m["type"] == "user")?;
+                    let r = self.rows.iter().rposition(|r| {
+                        r.kind == "prompt" && o.session.messages[n]["id"] == r.key
+                    })?;
+                    Some((n, r))
+                })
+                .unwrap_or_default();
         let mut rows = Vec::new();
         if let Some(open) = open {
-            if open.older.is_some() {
+            if offset == 0 && open.older.is_some() {
                 rows.push(Row {
                     kind: "earlier",
                     ..Row::default()
@@ -1262,12 +1535,13 @@ impl App {
                 accent: &accent,
                 detail: self.detail,
             };
-            rows.extend(view::rows(&open.session, &show, &|m| {
+            rows.extend(view::rows_from(&open.session, start, &show, &|m| {
                 Self::name_of(&self.models, m)
             }));
         }
         // Only what changed is replaced, so that the view stays where it is.
-        for (n, row) in rows.iter().enumerate() {
+        for (index, row) in rows.iter().enumerate() {
+            let n = offset + index;
             if self.rows.get(n) == Some(row) {
                 continue;
             }
@@ -1277,7 +1551,7 @@ impl App {
                 StyledText::default()
             };
             let picture = if row.kind == "image" {
-                self.picture(&row.key)
+                self.pictures.get(&row.key).cloned().unwrap_or_default()
             } else {
                 slint::Image::default()
             };
@@ -1309,10 +1583,11 @@ impl App {
                 self.model_rows.push(shown);
             }
         }
-        while self.model_rows.row_count() > rows.len() {
+        while self.model_rows.row_count() > offset + rows.len() {
             self.model_rows.remove(self.model_rows.row_count() - 1);
         }
-        self.rows = rows;
+        self.rows.truncate(offset);
+        self.rows.extend(rows);
     }
 
     fn state_of(&self, id: &str) -> i32 {
@@ -1355,13 +1630,15 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn save_todos(&self) {
-        let path = todos_file();
-        if let Some(folder) = path.parent() {
-            let _ = std::fs::create_dir_all(folder);
+    fn save_todos(&mut self) {
+        if self.todos_read_only {
+            return self.say("Unable to save: repair todos.json first");
         }
-        if let Ok(text) = serde_json::to_string(&self.todos) {
-            let _ = std::fs::write(path, text);
+        if let Err(e) = serde_json::to_vec(&self.todos)
+            .map_err(std::io::Error::other)
+            .and_then(|data| save_state(&todos_file(), &data))
+        {
+            self.say(&format!("Could not save todos: {e}"));
         }
     }
 
@@ -1885,7 +2162,7 @@ impl App {
         ui.set_tabs(model_of(tabs));
         ui.set_nav(model_of(self.nav_rows()));
         ui.set_show_sessions(self.sessions_open);
-        self.draw_rows(&ui);
+        self.draw_rows(&ui, false);
         let fresh = self.here.as_ref().is_none_or(|id| {
             self.open
                 .get(id)
@@ -1971,6 +2248,7 @@ impl App {
             "sessions_open": self.sessions_open,
             "leader":self.leader,
             "positions":self.positions,
+            "decoded":self.pictures.len(),
             "following": ui.get_following(),
             "at_end": ui.get_at_end(),
             "nav": ui.get_nav().iter().map(|n| json!({"kind": n.kind.as_str(), "id": n.id.as_str(), "title": n.title.as_str()})).collect::<Vec<_>>(),
@@ -2010,6 +2288,7 @@ impl App {
     }
 
     fn show_draft(&mut self) {
+        self.history_at = None;
         self.hide_suggestions();
         if let Some(ui) = self.ui.upgrade() {
             let key = self.here.clone().unwrap_or_default();
@@ -2037,14 +2316,21 @@ impl App {
         }
         self.here = Some(id.to_owned());
         self.restored = true;
-        keep_tabs(&self.tabs);
-        self.unfolded.clear();
+        if let Err(e) = keep_tabs(&self.tabs) {
+            self.say(&format!("Could not save tabs: {e}"));
+        }
+        self.history_at = None;
         self.pictures.clear();
+        self.image_order.clear();
+        self.image_queue.clear();
+        self.zoom = None;
         self.rows.clear();
         self.model_rows.set_vec(Vec::new());
         self.chosen.clear();
         self.escaped = None;
         self.load(id);
+        self.sync_folder();
+        self.load_waiting();
         self.load_shells();
         self.draw();
         self.show_draft();
@@ -2057,12 +2343,31 @@ impl App {
         self.agent = self.agent_here();
         self.model = self.model_here();
         self.here = None;
+        self.pictures.clear();
+        self.image_order.clear();
+        self.image_queue.clear();
+        self.zoom = None;
         self.shells.clear();
         self.shell_open = None;
         self.rows.clear();
         self.model_rows.set_vec(Vec::new());
         self.draw();
         self.show_draft();
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.list.retain(|s| s["id"] != id);
+        self.sessions.retain(|s| s["id"] != id);
+        self.active.remove(id);
+        self.asks.permissions.retain(|p| p["sessionID"] != id);
+        self.asks.forms.retain(|p| p["sessionID"] != id);
+        if self.here.as_deref() == Some(id) {
+            self.pictures.clear();
+        }
+        self.close(id);
+        self.open.remove(id);
+        self.drafts.remove(id);
+        self.draft_files.remove(id);
     }
 
     fn close(&mut self, id: &str) {
@@ -2076,7 +2381,9 @@ impl App {
             return;
         };
         self.tabs.remove(at);
-        keep_tabs(&self.tabs);
+        if let Err(e) = keep_tabs(&self.tabs) {
+            self.say(&format!("Could not save tabs: {e}"));
+        }
         self.open.remove(id);
         if self.here.as_deref() == Some(id) {
             match self
@@ -2212,7 +2519,7 @@ impl App {
                 let draft = ui.get_draft();
                 if let Some(at) = draft.rfind('@') {
                     let next = format!("{}@{} ", &draft[..at], name);
-                    let end = next.chars().count() as i32;
+                    let end = next.len() as i32;
                     ui.set_draft(next.into());
                     ui.invoke_focus_prompt();
                     ui.invoke_set_cursor(end);
@@ -2249,6 +2556,9 @@ impl App {
                 .cloned()
         {
             return self.answered(&form, Value::String(said));
+        }
+        if self.history.len() >= 200 {
+            self.history.remove(0);
         }
         self.history.push(said.clone());
         self.history_at = None;
@@ -2464,14 +2774,19 @@ impl App {
     fn answered(&mut self, form: &Value, answer: Value) {
         let field = &form["fields"][self.chosen_field(form)];
         let answer = match (text(&field["type"]), answer) {
-            ("number" | "integer", Value::String(s)) => match s.parse::<f64>() {
-                Ok(n) if field["type"] == "integer" => json!(n as i64),
+            ("integer", Value::String(s)) => match s.trim().parse::<i64>() {
                 Ok(n) => json!(n),
-                Err(_) => return self.say("A number is wanted"),
+                Err(_) => return self.say("Enter a whole number in range"),
             },
-            ("boolean", Value::String(s)) => {
-                Value::Bool(matches!(s.to_lowercase().as_str(), "y" | "yes" | "true"))
-            }
+            ("number", Value::String(s)) => match s.trim().parse::<f64>() {
+                Ok(n) if n.is_finite() => json!(n),
+                _ => return self.say("Enter a finite number"),
+            },
+            ("boolean", Value::String(s)) => match s.trim().to_lowercase().as_str() {
+                "yes" | "true" | "y" => Value::Bool(true),
+                "no" | "false" | "n" => Value::Bool(false),
+                _ => return self.say("Enter yes or no"),
+            },
             ("multiselect", Value::String(s)) => json!([s]),
             (_, other) => other,
         };
@@ -2733,6 +3048,10 @@ impl App {
     }
 
     fn shut(&mut self) {
+        self.zoom = None;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_picture(slint::Image::default());
+        }
         self.dialog = Dialog::default();
         self.shell_open = None;
         self.shell_output.clear();
@@ -2770,8 +3089,19 @@ impl App {
                 }
             }
             Act::Jump(key) => {
-                self.unfolded.insert(key);
-                self.draw();
+                if let Some(index) = self
+                    .rows
+                    .iter()
+                    .position(|r| r.kind == "prompt" && r.key == key)
+                    && let Some(ui) = self.ui.upgrade()
+                {
+                    ui.invoke_jump(index as i32);
+                    #[cfg(debug_assertions)]
+                    slint::Timer::single_shot(Duration::from_millis(200), || {
+                        with(|app| app.record())
+                    });
+                    self.record();
+                }
             }
         }
     }
@@ -2779,15 +3109,21 @@ impl App {
     fn choose_model(&mut self, model: Value) {
         self.model = model.clone();
         if let Some(id) = self.here.clone() {
-            if let Some(info) = self.list.iter_mut().find(|s| s["id"] == id.as_str()) {
-                info["model"] = model.clone();
+            for info in self
+                .list
+                .iter_mut()
+                .chain(&mut self.sessions)
+                .filter(|s| s["id"] == id)
+            {
+                info["model"] = json!(model);
             }
-            self.tell(move |api| {
-                api.post(
-                    &format!("/api/session/{id}/model"),
-                    &json!({"model": model}),
-                )
-            });
+            if self
+                .selections
+                .send((format!("/api/session/{id}/model"), json!({"model":model})))
+                .is_err()
+            {
+                self.say("Selection worker unavailable");
+            }
         }
         self.draw();
     }
@@ -2795,15 +3131,21 @@ impl App {
     fn choose_agent(&mut self, agent: String) {
         self.agent = agent.clone();
         if let Some(id) = self.here.clone() {
-            if let Some(info) = self.list.iter_mut().find(|s| s["id"] == id.as_str()) {
-                info["agent"] = agent.clone().into();
+            for info in self
+                .list
+                .iter_mut()
+                .chain(&mut self.sessions)
+                .filter(|s| s["id"] == id)
+            {
+                info["agent"] = json!(agent);
             }
-            self.tell(move |api| {
-                api.post(
-                    &format!("/api/session/{id}/agent"),
-                    &json!({"agent": agent}),
-                )
-            });
+            if self
+                .selections
+                .send((format!("/api/session/{id}/agent"), json!({"agent":agent})))
+                .is_err()
+            {
+                self.say("Selection worker unavailable");
+            }
         }
         self.draw();
     }
@@ -2871,47 +3213,58 @@ impl App {
 
     /// Paste an image from the clipboard as an attachment.
     pub fn paste_image(&mut self) -> bool {
-        let Ok(out) = Command::new("timeout")
-            .args(["2", "wl-paste", "--no-newline", "--type", "image"])
-            .output()
-        else {
-            return false;
-        };
-        if !out.status.success() || out.stdout.is_empty() {
-            // Files copied in a file manager arrive as a list of URLs.
-            if let Ok(files) = Command::new("timeout")
-                .args(["2", "wl-paste", "--no-newline", "--type", "text/uri-list"])
-                .output()
-                && files.status.success()
-            {
-                let list = String::from_utf8_lossy(&files.stdout);
-                let paths = integrations::paths_in_list(&list);
-                for path in &paths {
-                    self.attach_path(path);
-                }
-                if !paths.is_empty() {
-                    self.say(&format!("{} files attached", paths.len()));
-                    return true;
-                }
-            }
+        let here = self.here.clone();
+        if !has_program("wl-paste") {
             return false;
         }
-        let (mime, ext) = match image::guess_format(&out.stdout) {
-            Ok(image::ImageFormat::Png) => ("image/png", "png"),
-            Ok(image::ImageFormat::Jpeg) => ("image/jpeg", "jpg"),
-            Ok(image::ImageFormat::WebP) => ("image/webp", "webp"),
-            Ok(image::ImageFormat::Gif) => ("image/gif", "gif"),
-            _ => return false,
-        };
-        if out.stdout.len() > 20_000_000 {
-            self.say("OpenCode accepts images up to 20 MB");
-            return true;
-        }
-        let uri = format!("data:{mime};base64,{}", BASE64_STANDARD.encode(&out.stdout));
-        self.attached
-            .push((uri, format!("clipboard-{}.{ext}", self.attached.len() + 1)));
-        self.draw_prompt();
-        self.record();
+        self.ask(
+            |_| {
+                if let Some(bytes) = clipboard("image")
+                    && let Ok(fmt) = image::guess_format(&bytes)
+                {
+                    if bytes.len() > 20_000_000 {
+                        return Err(api::Error("OpenCode accepts images up to 20 MB".into()));
+                    }
+                    return Ok(Paste::Image(
+                        format!(
+                            "data:{};base64,{}",
+                            fmt.to_mime_type(),
+                            BASE64_STANDARD.encode(bytes)
+                        ),
+                        fmt.extensions_str().first().copied().unwrap_or("img"),
+                    ));
+                }
+                if let Some(files) = clipboard("text/uri-list") {
+                    let paths = integrations::paths_in_list(&String::from_utf8_lossy(&files));
+                    if !paths.is_empty() {
+                        return Ok(Paste::Files(paths));
+                    }
+                }
+                Ok(Paste::Text)
+            },
+            move |app, result| {
+                if app.here != here || !app.dialog.kind.is_empty() {
+                    return;
+                }
+                match result {
+                    Paste::Image(uri, ext) => app
+                        .attached
+                        .push((uri, format!("clipboard-{}.{ext}", app.attached.len() + 1))),
+                    Paste::Files(paths) => {
+                        for path in paths {
+                            app.attach_path(&path);
+                        }
+                    }
+                    Paste::Text => {
+                        if let Some(ui) = app.ui.upgrade() {
+                            ui.invoke_paste_text();
+                        }
+                    }
+                }
+                app.draw_prompt();
+                app.record();
+            },
+        );
         true
     }
 
@@ -2957,7 +3310,7 @@ impl App {
                     _ => {
                         self.new_session();
                         self.folder = folder;
-                        self.load_catalogue();
+                        self.sync_folder();
                         self.draw();
                     }
                 }
@@ -2967,11 +3320,22 @@ impl App {
 
     /// Everything that can be asked for by name, pressed or typed.
     pub fn run(&mut self, what: &str, arg: &str) {
+        if self.leader && what != "resize" {
+            self.lead(false);
+        }
         match what {
             "resize" => {
-                self.narrow = arg == "narrow";
-                self.sidebar = !self.narrow && self.config.window.details;
-                self.sessions_open = !self.narrow && self.config.window.sidebar;
+                let narrow = arg == "narrow";
+                if narrow != self.narrow {
+                    if narrow {
+                        self.wide_panels = (self.sidebar, self.sessions_open);
+                        self.sidebar = false;
+                        self.sessions_open = false;
+                    } else {
+                        (self.sidebar, self.sessions_open) = self.wide_panels;
+                    }
+                    self.narrow = narrow;
+                }
                 self.draw();
             }
             "sessions-panel" => {
@@ -3012,18 +3376,17 @@ impl App {
             "keep-clipboard" => {
                 if !self.config.breadpad.notes {
                     self.say("Keeping breadpad notes is switched off in config.toml");
-                } else if let Ok(out) = Command::new("timeout")
-                    .args(["2", "wl-paste", "--no-newline", "--type", "text/plain"])
-                    .output()
-                    && out.status.success()
-                {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    match integrations::keep_note(&text, "note") {
-                        Ok(_) => self.say("Kept the clipboard as a breadpad note"),
-                        Err(e) => self.say(&e),
-                    }
                 } else {
-                    self.say("The clipboard has no text to keep");
+                    self.ask(
+                        |_| {
+                            let bytes = clipboard("text/plain").ok_or_else(|| {
+                                api::Error("The clipboard has no text to keep".into())
+                            })?;
+                            integrations::keep_note(&String::from_utf8_lossy(&bytes), "note")
+                                .map_err(api::Error)
+                        },
+                        |app, _| app.say("Kept the clipboard as a breadpad note"),
+                    );
                 }
             }
             "aside" => self.entry("Ask a side question", "", Entry::Aside),
@@ -3042,8 +3405,11 @@ impl App {
             "link" if arg.starts_with("https://") || arg.starts_with("http://") => {
                 launch("xdg-open", &[arg])
             }
+            "thumbnail" => self.queue_image(arg),
             "picture" => {
-                let picture = self.picture(arg);
+                self.zoom = Some(arg.into());
+                self.queue_image(arg);
+                let picture = self.pictures.get(arg).cloned().unwrap_or_default();
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_picture(picture);
                 }
@@ -3065,7 +3431,7 @@ impl App {
             }
             "detail" => {
                 self.detail = (self.detail + 1) % 3;
-                self.unfolded.clear();
+                self.history_at = None;
                 self.draw();
                 self.say(
                     ["Steps folded together", "Every step", "Every step, opened"]
@@ -3376,7 +3742,11 @@ impl App {
             "compact" => self.tell(move |api| api.post(&format!("{at}/compact"), &json!({}))),
             "fork" => self.ask(
                 move |api| api.post(&format!("{at}/fork"), &json!({})),
-                |app, made| {
+                move |app, made| {
+                    if app.here.as_ref() != Some(&id) {
+                        app.load_list();
+                        return app.say("Fork created in the session list");
+                    }
                     let id = text(&made["data"]["id"]).to_owned();
                     app.load_list();
                     app.go(&id);
@@ -3408,10 +3778,18 @@ impl App {
                         )
                     },
                     move |app, _| {
-                        if let Some(ui) = app.ui.upgrade() {
+                        if app.here.as_ref() == Some(&back_to)
+                            && let Some(ui) = app.ui.upgrade()
+                            && ui.get_draft().is_empty()
+                        {
                             ui.set_draft(said.as_str().into());
+                        } else {
+                            app.history.push(said);
+                            app.say("Undone prompt saved in history");
                         }
-                        app.load(&back_to);
+                        if app.open.contains_key(&back_to) {
+                            app.load(&back_to);
+                        }
                     },
                 );
             }
@@ -3439,7 +3817,7 @@ impl App {
         self.ask(
             move |api| api.delete(&at),
             move |app, _| {
-                app.close(&id);
+                app.forget(&id);
                 app.load_list();
             },
         );
@@ -3447,6 +3825,13 @@ impl App {
 
     fn lead(&mut self, on: bool) {
         self.leader = on;
+        self.leader_timeout.stop();
+        if on {
+            self.leader_timeout
+                .start(slint::TimerMode::SingleShot, Duration::from_secs(4), || {
+                    with(|app| app.lead(false))
+                });
+        }
         if let Some(ui) = self.ui.upgrade() {
             let hints: Vec<String> = OWN
                 .iter()
@@ -3488,6 +3873,23 @@ impl App {
             if is(Key::Escape) {
                 self.shut();
                 return true;
+            }
+            if matches!(self.dialog.kind, "shell" | "diff" | "aside" | "image") {
+                let by = if is(Key::PageUp) {
+                    -0.9
+                } else if is(Key::PageDown) {
+                    0.9
+                } else if is(Key::Home) {
+                    -1.0
+                } else if is(Key::End) {
+                    1.0
+                } else {
+                    0.0
+                };
+                if by != 0.0 {
+                    ui.invoke_dialog_page(by);
+                    return true;
+                }
             }
             if self.dialog.kind != "list" {
                 if self.dialog.kind == "guard" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
@@ -3654,24 +4056,45 @@ impl App {
             self.record();
             return true;
         }
-        if (is(Key::UpArrow) && (empty || self.history_at.is_some()))
+        if (is(Key::UpArrow)
+            && (empty || self.history_at.is_some() || !ui.get_draft().contains('\n')))
             || (is(Key::DownArrow) && self.history_at.is_some())
         {
             let count = self.history.len();
             if count == 0 {
                 return false;
             }
+            if self.history_at.is_none() {
+                self.history_draft = ui.get_draft().to_string();
+            }
             self.history_at = if is(Key::UpArrow) {
                 Some(self.history_at.map_or(0, |n| (n + 1).min(count - 1)))
             } else {
                 self.history_at.and_then(|n| n.checked_sub(1))
             };
-            let said = self.history_at.map_or("", |n| &self.history[count - 1 - n]);
+            let said = self.history_at.map_or(self.history_draft.as_str(), |n| {
+                &self.history[count - 1 - n]
+            });
             ui.set_draft(said.into());
+            ui.invoke_set_cursor(said.len() as i32);
+            self.record();
             return true;
         }
         false
     }
+}
+
+enum Paste {
+    Image(String, &'static str),
+    Files(Vec<std::path::PathBuf>),
+    Text,
+}
+fn clipboard(kind: &str) -> Option<Vec<u8>> {
+    let out = Command::new("timeout")
+        .args(["-k", "1", "2", "wl-paste", "--no-newline", "--type", kind])
+        .output()
+        .ok()?;
+    (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
 }
 
 fn options_of(field: &Value) -> Vec<(String, String, String)> {
@@ -3765,11 +4188,31 @@ fn todos_file() -> std::path::PathBuf {
     state_folder().join("todos.json")
 }
 
-fn load_todos() -> HashMap<String, Vec<TodoItem>> {
-    std::fs::read(todos_file())
-        .ok()
-        .and_then(|t| serde_json::from_slice(&t).ok())
-        .unwrap_or_default()
+fn save_state(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::DirBuilderExt};
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn load_todos() -> (HashMap<String, Vec<TodoItem>>, Option<String>) {
+    match std::fs::read(todos_file())
+        .and_then(|b| serde_json::from_slice(&b).map_err(std::io::Error::other))
+    {
+        Ok(todos) => (todos, None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (HashMap::new(), None),
+        Err(e) => (
+            HashMap::new(),
+            Some(format!("Cannot read todos.json; saving disabled: {e}")),
+        ),
+    }
 }
 
 fn tabs_file() -> std::path::PathBuf {
@@ -3787,16 +4230,15 @@ fn kept_tabs() -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn keep_tabs(tabs: &[String]) {
+fn keep_tabs(tabs: &[String]) -> std::io::Result<()> {
     let path = tabs_file();
     let all = tabs.join("\n");
-    if std::fs::read_to_string(&path).is_ok_and(|had| had == all) {
-        return;
+    match std::fs::read_to_string(&path) {
+        Ok(had) if had == all => return Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    let _ = std::fs::write(path, all);
+    save_state(&path, all.as_bytes())
 }
 
 fn guard_say(mode: &str) -> &'static str {
@@ -3904,6 +4346,19 @@ const OWN: &[Own] = &[
 mod tests {
     use super::*;
 
+    #[test]
+    fn refresh_bursts_collapse_to_one_retry() {
+        let mut requests = Refreshes::default();
+        assert!(requests.begin("shells"));
+        for _ in 0..100 {
+            assert!(!requests.begin("shells"));
+        }
+        assert!(requests.begin("list"));
+        assert!(!requests.finish("list"));
+        assert!(requests.finish("shells"));
+        assert!(requests.begin("shells"));
+        assert!(!requests.finish("shells"));
+    }
     #[test]
     fn command_requires_matching_source() {
         let p = json!({"source":{"messageID":"m","id":"t"},"resources":["shell *"]});
