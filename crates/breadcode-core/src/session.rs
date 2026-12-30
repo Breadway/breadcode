@@ -52,6 +52,10 @@ impl Session {
     fn part<'a>(message: &'a mut Value, kind: &str, ordinal: u64) -> Option<&'a mut Value> {
         let content = message["content"].as_array_mut()?;
         let have = content.iter().filter(|p| p["type"] == kind).count() as u64;
+        // Tolerate gaps after reconnect, but never allocate an arbitrary ordinal.
+        if ordinal > have + 64 || ordinal >= 4096 {
+            return None;
+        }
         for _ in have..=ordinal {
             content.push(json!({"type": kind, "text": ""}));
         }
@@ -269,11 +273,16 @@ fn keep_heard(old: &Value, new: &mut Value) {
     // A tool that was heard to end has not started again.
     for had in had.iter().filter(|p| p["type"] == "tool") {
         let done = |p: &Value| matches!(text(&p["state"]["status"]), "completed" | "error");
-        if let Some(new) = content.iter_mut().find(|p| p["id"] == had["id"])
-            && done(had)
-            && !done(new)
+        if !done(had) {
+            continue;
+        }
+        match content
+            .iter_mut()
+            .find(|p| p["type"] == "tool" && p["id"] == had["id"])
         {
-            *new = had.clone();
+            Some(new) if !done(new) => *new = had.clone(),
+            None => content.push(had.clone()),
+            _ => {}
         }
     }
     for kind in ["text", "reasoning"] {
@@ -387,6 +396,14 @@ mod tests {
         assert_eq!(s.messages[0]["content"].as_array().unwrap().len(), 1);
     }
 
+    #[test]
+    fn completed_tool_survives_missing_part_and_bad_ordinal() {
+        let old = json!({"content":[{"type":"tool","id":"one","state":{"status":"completed"}}]});
+        let mut new = json!({"content":[]});
+        keep_heard(&old, &mut new);
+        assert!(Session::part(&mut new, "text", u64::MAX).is_none());
+        assert_eq!(old, new);
+    }
     #[test]
     fn a_copy_that_is_behind_takes_nothing_back() {
         let mut s = Session::new("ses_1");
