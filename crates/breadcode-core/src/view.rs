@@ -784,6 +784,21 @@ mod tests {
     }
 
     #[test]
+    fn streaming_tail_matches_full_render() {
+        let mut s = session();
+        let start = s.messages.len();
+        s.messages.extend([json!({"type":"user","id":"u2","text":"more"}),json!({"type":"assistant","id":"a2","content":[{"type":"text","text":"Some **new** words"}]})]);
+        s.running = true;
+        let show = Show {
+            open: &Default::default(),
+            accent: "#000000",
+            detail: 0,
+        };
+        let mut incremental = drawn(&[]);
+        incremental.extend(rows_from(&s, start, &show, &|_| "Model".into()));
+        assert_eq!(incremental, rows(&s, &show, &|_| "Model".into()));
+    }
+    #[test]
     fn work_is_folded_and_images_stay_hidden() {
         let all = drawn(&[]);
         assert_eq!(kinds(&all), ["prompt", "text", "group", "ended", "foot"]);

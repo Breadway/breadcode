@@ -1438,6 +1438,7 @@ impl App {
                             app.image_order.push_back(key.clone());
                             app.pictures.insert(key.clone(), picture.clone());
                             app.set_bitmap(&key, picture.clone());
+                            app.record();
                             if app.zoom.as_ref() == Some(&key)
                                 && let Some(ui) = app.ui.upgrade()
                             {
@@ -2247,6 +2248,7 @@ impl App {
             "sessions_open": self.sessions_open,
             "leader":self.leader,
             "positions":self.positions,
+            "decoded":self.pictures.len(),
             "following": ui.get_following(),
             "at_end": ui.get_at_end(),
             "nav": ui.get_nav().iter().map(|n| json!({"kind": n.kind.as_str(), "id": n.id.as_str(), "title": n.title.as_str()})).collect::<Vec<_>>(),
@@ -3094,6 +3096,10 @@ impl App {
                     && let Some(ui) = self.ui.upgrade()
                 {
                     ui.invoke_jump(index as i32);
+                    #[cfg(debug_assertions)]
+                    slint::Timer::single_shot(Duration::from_millis(200), || {
+                        with(|app| app.record())
+                    });
                     self.record();
                 }
             }
