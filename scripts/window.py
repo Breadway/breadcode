@@ -151,7 +151,7 @@ class Keyboard:
         for down in (1, 0):
             self.send(self.pointer, 2, struct.pack("III", now, 272, down))
             self.send(self.pointer, 4, b"")
-            time.sleep(0.06)
+            time.sleep(0.01)
 
     def type(self, text):
         for c in text:
@@ -302,7 +302,14 @@ def main(keys, app):
 
     def lead(letter):
         keys.tap("x", CTRL)
+        until("leader ready", lambda s: s["leader"], 4)
         keys.tap(letter)
+
+    def click_active(kind):
+        def target(s):
+            return next(s["positions"].get(a["id"]) for a in s["active"] if a["kind"] == kind)
+        until(f"{kind} laid out", target, 3)
+        keys.click(*(round(v) for v in target(state())))
 
     until("a new session is offered", lambda s: s["here"] is None)
     check("config hides the sessions panel", state().get("sessions_open") is False)
@@ -361,7 +368,11 @@ def main(keys, app):
     keys.tap("enter")
     until("todo is listed in the sidebar", lambda s: any(t["text"] == "write the docs" for t in s["todos"]))
 
-    keys.type("@pict")
+    keys.type("@pic")
+    until("file suggestions open", lambda s: s["suggestions"] > 0)
+    keys.tap("esc")
+    until("escape preserves draft", lambda s: not s["suggestions"] and s["draft"] == "@pic")
+    keys.type("t")
     until("typing @ asks the server for files", lambda s: any("picture.png" in i for i in s["suggestions_list"]), 6)
     keys.tap("enter")
     until("a file mention completes the prompt", lambda s: "picture.png" in s["draft"] and s["draft"].startswith("@"))
@@ -478,7 +489,7 @@ def main(keys, app):
         4,
     )
     until('background shell stays listed as active', lambda s: any(a['kind']=='shell' and 'sleep 6' in a['title'] for a in s['active']), 4)
-    keys.click(1750, 123)
+    click_active("shell")
     until('clicking an active shell opens its output', lambda s: s['dialog'] == 'shell' and 'sleep 6' in s['dialog_title'], 5)
     until('output updates live once it finishes', lambda s: s['dialog'] == 'shell' and 'finished in the background' in s['shell_output'], 10)
     shot('shell-output')
@@ -489,11 +500,15 @@ def main(keys, app):
     until('finished shell leaves the active list', lambda s: not any(a['kind']=='shell' for a in s['active']), 4)
     shot("background")
 
+    prompt("child approval")
+    until("unopened child shows the command", lambda s: s["here"] == first and s["ask"]["kind"] == "permission" and s["ask"]["detail"] == "echo hello from the tool", 12)
+    keys.tap("enter")
+    until("child permission resolved", lambda s: not s["ask"]["kind"] and not s["busy"])
     prompt("start a child")
     until('a running subagent is listed as active', lambda s: any(a['kind']=='subagent' for a in s['active']), 10)
     child = next(a['id'] for a in state()['active'] if a['kind']=='subagent')
     shot('active-subagent')
-    keys.click(1750, 123)
+    click_active("subagent")
     until('clicking a subagent opens its session', lambda s: s['here'] == child, 5)
     lead('w')
     until('closing it returns to the first session', lambda s: s['here'] == first and child not in s['tabs'], 4)
@@ -662,7 +677,7 @@ def main(keys, app):
 breadd_server()
 app = start()
 try:
-    time.sleep(1.5)
+    until("provider catalogue ready", lambda s: s["model"] and s["provider"])
     main(Keyboard(), app)
 finally:
     app.terminate()

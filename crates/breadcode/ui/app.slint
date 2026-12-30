@@ -37,6 +37,8 @@ export struct Server {
 }
 
 export struct Ask {
+    blocked: bool,
+    request: string,
     // "permission", "question" or nothing.
     kind: string,
     title: string,
@@ -181,7 +183,15 @@ component Aside inherits Rectangle {
                         Words { text: "Active"; horizontal-stretch: 1; }
                         Note { text: data.active.length + " running"; }
                     }
-                    for item in data.active: Rectangle {
+                    for item in data.active: active-row := Rectangle {
+                        Timer {
+                            running: Do.testing;
+                            interval: 100ms;
+                            triggered => {
+                                self.running = false;
+                                Do.active-position(item.id, (active-row.absolute-position.x + active-row.width / 2) / 1px, (active-row.absolute-position.y + active-row.height / 2) / 1px);
+                            }
+                        }
                         height: 44px;
                         border-radius: Theme.control;
                         background: active-press.has-hover ? Theme.raise2 : Theme.bg;
@@ -423,10 +433,10 @@ component Composer inherits VerticalLayout {
             if ask.kind == "permission": HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
-                Button { text: "Allow once"; key: "Enter"; primary: true; clicked => { Do.run("reply", "once"); } }
-                if ask.rule != "": Button { text: "Always allow"; fill: true; clicked => { Do.run("reply", "always"); } }
+                if !ask.blocked: Button { text: "Allow once"; key: "Enter"; primary: true; clicked => { Do.run("reply", "once"); } }
+                if !ask.blocked && ask.rule != "": Button { text: "Always allow"; fill: true; clicked => { Do.run("reply", "always"); } }
                 Button { text: "Reject"; key: "Esc"; fill: true; clicked => { Do.run("reply", "reject"); } }
-                if ask.rule != "": Note { text: "Always allows " + ask.rule; overflow: elide; }
+                if !ask.blocked && ask.rule != "": Note { text: "Always allows " + ask.rule; overflow: elide; }
             }
             for choice[n] in ask.choices: Row {
                 label: choice.text;
