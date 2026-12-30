@@ -448,6 +448,16 @@ fn note(rows: &mut Vec<Row>, key: &str, said: String) {
 
 /// Every row of a session. `names` turns a model's id into its name.
 pub fn rows(session: &Session, show: &Show, names: &dyn Fn(&Value) -> String) -> Vec<Row> {
+    rows_from(session, 0, show, names)
+}
+
+/// A user message begins a new turn with no pending groups or timing state.
+pub fn rows_from(
+    session: &Session,
+    start: usize,
+    show: &Show,
+    names: &dyn Fn(&Value) -> String,
+) -> Vec<Row> {
     let mut rows = Vec::new();
     // Tools and thoughts since the last words, to be folded together.
     let mut pending: Vec<(&Value, String)> = Vec::new();
@@ -485,7 +495,7 @@ pub fn rows(session: &Session, show: &Show, names: &dyn Fn(&Value) -> String) ->
         };
     }
 
-    for message in &session.messages {
+    for message in &session.messages[start..] {
         let id = text(&message["id"]);
         if session.reverted.as_deref().is_some_and(|from| id >= from) {
             break;

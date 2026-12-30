@@ -131,8 +131,12 @@ impl Session {
                     .assistant(data)
                     .and_then(|m| Self::part(m, &part, ordinal))
                 {
-                    let whole = format!("{}{}", text(&p["text"]), text(&data["delta"]));
-                    p["text"] = whole.into();
+                    let delta = text(&data["delta"]);
+                    if let Value::String(whole) = &mut p["text"] {
+                        whole.push_str(delta);
+                    } else {
+                        p["text"] = delta.into();
+                    }
                 }
             }
             "session.text.ended" | "session.reasoning.ended" => {
