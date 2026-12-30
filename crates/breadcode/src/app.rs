@@ -1121,25 +1121,14 @@ impl App {
             Err(e) => return self.say(&e.0),
         };
         let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
-        let full = messages.len() == PAGE;
         messages.reverse();
-        // Keep the earlier pages that were asked for.
-        let first = messages.first().map(|m| text(&m["id"]).to_owned());
-        let mut all: Vec<Value> = open
-            .session
-            .messages
-            .iter()
-            .filter(|m| first.as_deref().is_some_and(|f| text(&m["id"]) < f))
-            .cloned()
-            .collect();
-        if all.is_empty() {
-            open.older = page["cursor"]["next"]
-                .as_str()
-                .filter(|_| full)
-                .map(str::to_owned);
+        let next = page["cursor"]["next"]
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned);
+        if !open.session.load_page(messages, next.is_some()) {
+            open.older = next;
         }
-        all.extend(messages);
-        open.session.load(all);
         open.session.reverted = info["revert"]["messageID"].as_str().map(str::to_owned);
         open.session.running = running;
         open.loaded = true;
@@ -1201,11 +1190,10 @@ impl App {
                 let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
                 open.older = page["cursor"]["next"]
                     .as_str()
-                    .filter(|_| messages.len() == PAGE)
+                    .filter(|c| !c.is_empty())
                     .map(str::to_owned);
                 messages.reverse();
-                messages.append(&mut open.session.messages);
-                open.session.messages = messages;
+                open.session.prepend(messages);
                 app.draw();
             },
         );
