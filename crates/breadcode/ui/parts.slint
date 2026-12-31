@@ -1,6 +1,9 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 
 export component Glyph inherits Rectangle {
+    in property <bool> expanded;
+    transform-rotation: expanded ? 90deg : 0deg;
+    animate transform-rotation { duration: Motion.move; easing: Motion.settle; }
     in property <string> name;
     in property <color> tint: Theme.fg;
     in property <length> size: 16px;
@@ -105,22 +108,28 @@ export component Button inherits Rectangle {
     in property <bool> small;
     in property <color> ink: primary ? Theme.on : on ? Theme.accent : Theme.fg;
     callback clicked;
-    height: small ? 28px : 34px;
+    height: small ? 28px : 36px;
     min-width: self.height;
     horizontal-stretch: 0;
     border-radius: Theme.control;
     background: primary ? Theme.accent : press.has-hover || on ? Theme.raise2 : fill ? Theme.raise : transparent;
-    animate background { duration: 150ms; easing: ease-out; }
+    animate background { duration: Motion.fade; easing: ease-out; }
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 7px;
+        padding-left: root.primary && root.text != "" ? 16px : 8px;
+        padding-right: root.primary && root.text != "" ? 16px : 8px;
+        spacing: 8px;
         alignment: center;
         if root.icon != "": VerticalLayout {
             alignment: center;
-            Glyph { name: root.icon; tint: root.ink; }
+            Glyph {
+                name: root.icon; tint: root.ink;
+                transform-scale: press.pressed ? 0.86 : root.highlighted ? 1.12 : 1;
+                animate transform-scale { duration: Motion.move; easing: Motion.settle; }
+            }
         }
         if root.text != "": Words {
+            opacity: press.pressed ? 0.72 : 1;
+            animate opacity { duration: Motion.fade; }
             text: root.text;
             color: root.ink;
             overflow: elide;
@@ -149,7 +158,7 @@ export component Meter inherits Rectangle {
         width: parent.width * clamp(root.part, 0, 1);
         border-radius: 2px;
         background: root.fill;
-        animate width { duration: 450ms; easing: ease-out; }
-        animate background { duration: 300ms; }
+        animate width { duration: Motion.turn; easing: ease-out; }
+        animate background { duration: Motion.turn; }
     }
 }

@@ -1,5 +1,5 @@
 import { ListView, ScrollView } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { Button, Glyph, Meter, Mono, Navigation, Note, Press, Words } from "parts.slint";
 import { Do, Transcript, UiRow } from "transcript.slint";
 
@@ -111,8 +111,8 @@ component Dot inherits Rectangle {
     border-radius: 3.5px;
     background: state == 1 ? Theme.accent : state == 2 ? Theme.amber : state == 3 ? Theme.green : state == 4 ? Theme.red : transparent;
     opacity: state == 1 ? (pulse ? 1 : 0.35) : state == 2 ? (pulse ? 1 : 0.55) : 1;
-    animate width, height { duration: 180ms; easing: ease-out; }
-    animate background, opacity { duration: 500ms; easing: ease-in-out; }
+    animate width, height { duration: Motion.move; easing: ease-out; }
+    animate background, opacity { duration: Motion.turn; easing: ease-in-out; }
 }
 
 component Card inherits Rectangle {
@@ -125,10 +125,10 @@ component Row inherits Rectangle {
     in property <string> label;
     in property <bool> here;
     callback clicked;
-    height: 34px;
+    height: 36px;
     border-radius: Theme.control;
     background: here || press.has-hover ? Theme.raise2 : transparent;
-    animate background { duration: 130ms; easing: ease-out; }
+    animate background { duration: Motion.fade; easing: ease-out; }
     press := Press { layer: root.layer; label: root.label; clicked => { root.clicked(); } }
     @children
 }
@@ -137,17 +137,17 @@ component Modes inherits Rectangle {
     in property <int> layer;
     in property <string> mode;
     height: 38px;
-    border-radius: 12px;
+    border-radius: Theme.card;
     background: Theme.bg;
     HorizontalLayout {
         padding: 4px;
         spacing: 4px;
         for each in [{ id: "supervised", text: "Supervised" }, { id: "autonomous", text: "Autonomous" }]: Rectangle {
-            border-radius: 9px;
+            border-radius: Theme.card;
             background: root.mode == each.id ? Theme.accent : pick.has-hover ? Theme.raise : transparent;
-            animate background { duration: 180ms; easing: ease-out; }
+            animate background { duration: Motion.move; easing: ease-out; }
             Words { text: each.text; horizontal-alignment: center; color: root.mode == each.id ? Theme.on : Theme.mute; }
-            animate opacity { duration: 180ms; }
+            animate opacity { duration: Motion.move; }
             pick := Press { layer: root.layer; label: each.text; clicked => { Do.run("guard-set", each.id); } }
         }
     }
@@ -171,7 +171,7 @@ component Aside inherits Rectangle {
                 spacing: 8px;
                 VerticalLayout {
                     horizontal-stretch: 1;
-                    spacing: 2px;
+                    spacing: 4px;
                     Words { text: data.title; font-size: Theme.heading; wrap: word-wrap; }
                     Note { text: data.folder; overflow: elide; }
                 }
@@ -179,7 +179,7 @@ component Aside inherits Rectangle {
             }
             if data.active.length > 0: Card {
                 VerticalLayout {
-                    padding: 14px;
+                    padding: 12px;
                     spacing: 8px;
                     HorizontalLayout {
                         spacing: 8px;
@@ -199,21 +199,21 @@ component Aside inherits Rectangle {
                         height: 44px;
                         border-radius: Theme.control;
                         background: active-press.has-hover ? Theme.raise2 : Theme.bg;
-                        animate background { duration: 140ms; easing: ease-out; }
+                        animate background { duration: Motion.fade; easing: ease-out; }
                         HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            spacing: 10px;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
                             VerticalLayout {
                                 alignment: center;
                                 opacity: root.pulse ? 1 : 0.5;
-                                animate opacity { duration: 500ms; easing: ease-in-out; }
+                                animate opacity { duration: Motion.turn; easing: ease-in-out; }
                                 Glyph { name: item.icon; tint: Theme.accent; size: 16px; }
                             }
                             VerticalLayout {
                                 alignment: center;
                                 horizontal-stretch: 1;
-                                spacing: 1px;
+                                spacing: 4px;
                                 Words { text: item.title; overflow: elide; font-size: Theme.body; }
                                 Note { text: item.note; overflow: elide; }
                             }
@@ -225,15 +225,15 @@ component Aside inherits Rectangle {
             }
             if data.active.length == 0: Card {
                 VerticalLayout {
-                    padding: 14px; spacing: 6px;
+                    padding: 12px; spacing: 8px;
                     Words { text: prompt.agent + " · " + prompt.model; wrap: word-wrap; }
                     Note { text: prompt.provider + (prompt.variant == "" ? "" : " · " + prompt.variant); wrap: word-wrap; }
                 }
             }
             if data.context != "": Card {
                 VerticalLayout {
-                    padding: 14px;
-                    spacing: 7px;
+                    padding: 12px;
+                    spacing: 8px;
                     HorizontalLayout {
                         spacing: 8px;
                         VerticalLayout { alignment: center; Glyph { name: "panel"; tint: Theme.accent; } }
@@ -246,7 +246,7 @@ component Aside inherits Rectangle {
             }
             if data.guard != "": Card {
                 VerticalLayout {
-                    padding: 14px;
+                    padding: 12px;
                     spacing: 8px;
                     HorizontalLayout {
                         spacing: 8px;
@@ -271,8 +271,8 @@ component Aside inherits Rectangle {
                         label: child.text;
                         clicked => { Do.run("session", child.id); }
                         HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
+                            padding-left: 8px;
+                            padding-right: 8px;
                             spacing: 8px;
                             Words { text: child.text; overflow: elide; horizontal-stretch: 1; }
                             Note { text: child.note; }
@@ -282,8 +282,8 @@ component Aside inherits Rectangle {
             }
             if data.limits.length > 0: Card {
                 VerticalLayout {
-                    padding: 14px;
-                    spacing: 6px;
+                    padding: 12px;
+                    spacing: 8px;
                     HorizontalLayout {
                         spacing: 8px;
                         VerticalLayout { alignment: center; Glyph { name: "bolt"; tint: Theme.accent; } }
@@ -318,8 +318,8 @@ component Aside inherits Rectangle {
                         label: "MCP servers";
                         clicked => { Do.run("mcp-fold", ""); }
                         HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
+                            padding-left: 8px;
+                            padding-right: 8px;
                             spacing: 8px;
                             VerticalLayout { alignment: center; Glyph { name: "globe"; tint: Theme.accent; } }
                             Words { text: "MCP servers"; horizontal-stretch: 1; }
@@ -331,8 +331,8 @@ component Aside inherits Rectangle {
                         label: server.name;
                         clicked => { Do.run("mcp", server.name); }
                         HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
+                            padding-left: 8px;
+                            padding-right: 8px;
                             spacing: 8px;
                             Words { text: server.name; overflow: elide; horizontal-stretch: 1; }
                             Words { text: server.state; color: server.attention ? Theme.amber : Theme.mute; }
@@ -352,31 +352,31 @@ component NavPanel inherits Rectangle {
     ScrollView {
         VerticalLayout {
             padding: 12px;
-            spacing: 3px;
+            spacing: 4px;
             alignment: start;
             HorizontalLayout {
-                padding-bottom: 6px;
-                spacing: 6px;
+                padding-bottom: 8px;
+                spacing: 8px;
                 Words { text: "Sessions"; font-size: Theme.heading; horizontal-stretch: 1; }
                 Button { layer: root.narrow ? 1 : 0; icon: root.narrow ? "x" : "panel-left"; small: true; ink: Theme.mute; label: "Collapse sessions panel"; clicked => { Do.run("sessions-panel", ""); } }
                 Button { layer: root.narrow ? 1 : 0; icon: "plus"; small: true; primary: true; label: "New session"; clicked => { Do.run("new", ""); } }
             }
             for row in root.data: Rectangle {
-                height: row.kind == "project" ? 34px : 40px;
+                height: row.kind == "project" ? 36px : 44px;
                 border-radius: Theme.control;
                 background: row.here ? Theme.raise2 : nav-press.has-hover ? Theme.bg : transparent;
-                animate background { duration: 130ms; }
+                animate background { duration: Motion.fade; }
                 HorizontalLayout {
-                    padding-left: row.kind == "project" ? 4px : 14px;
+                    padding-left: row.kind == "project" ? 4px : 16px;
                     padding-right: 8px;
                     spacing: 8px;
-                    if row.kind == "project": VerticalLayout { alignment: center; Glyph { name: row.open ? "open" : "chev"; size: 12px; tint: Theme.mute; } }
+                    if row.kind == "project": VerticalLayout { alignment: center; Glyph { name: "chev"; expanded: row.open; size: 12px; tint: Theme.mute; } }
                     if row.kind == "session": VerticalLayout { alignment: center; Dot { state: row.state; pulse: false; } }
                     if row.kind == "project": Words { text: row.title; overflow: elide; horizontal-stretch: 1; font-size: Theme.note; color: Theme.mute; }
                     if row.kind == "project": Note { text: row.note; }
                     if row.kind == "session": VerticalLayout {
                         alignment: center;
-                        spacing: 1px;
+                        spacing: 4px;
                         horizontal-stretch: 1;
                         Words { text: row.title; overflow: elide; color: row.here ? Theme.fg : Theme.fg; }
                         Note { text: row.note; overflow: elide; }
@@ -402,13 +402,13 @@ component Composer inherits VerticalLayout {
     public function take-keys() { input.focus(); }
     public function paste-text() { input.paste(); }
     public function set-cursor(at: int) { input.set-selection-offsets(at, at); }
-    spacing: 6px;
+    spacing: 8px;
 
     notices := ScrollView {
         height: min(stack.preferred-height, max(0px, root.available - 96px - (data.attached.length > 0 ? 32px : 0px)));
         stack := VerticalLayout {
             alignment: start;
-            spacing: 6px;
+            spacing: 8px;
             if data.busy && ask.kind == "": Rectangle {
                 height: 24px;
                 HorizontalLayout {
@@ -424,10 +424,10 @@ component Composer inherits VerticalLayout {
                 border-width: 1px;
                 border-color: Theme.line-rest;
                 VerticalLayout {
-                    padding: root.width < 500px ? 8px : 14px;
-                    spacing: root.width < 500px ? 5px : 10px;
+                    padding: root.width < 500px ? 8px : 12px;
+                    spacing: root.width < 500px ? 4px : 8px;
                     HorizontalLayout {
-                        spacing: 10px;
+                        spacing: 8px;
                         VerticalLayout { alignment: center; Glyph { name: ask.kind == "permission" ? "shield" : "note"; tint: Theme.amber; } }
                         Words { text: ask.title; wrap: word-wrap; horizontal-stretch: 1; }
                     }
@@ -452,7 +452,7 @@ component Composer inherits VerticalLayout {
                         Button { text: "Reject"; key: root.shortcuts ? "Esc" : ""; fill: true; clicked => { Do.run("reply", "reject"); } }
                     }
                     if ask.kind == "permission" && !ask.blocked && ask.rule != "": HorizontalLayout {
-                        spacing: 10px;
+                        spacing: 8px;
                         Button { text: "Always allow"; width: 120px; fill: true; clicked => { Do.run("reply", "always"); } }
                         Mono { text: ask.rule; horizontal-stretch: 1; }
                     }
@@ -461,8 +461,8 @@ component Composer inherits VerticalLayout {
                         here: choice.on;
                         clicked => { Do.run("choose", choice.id); }
                         HorizontalLayout {
-                            padding-left: 10px;
-                            spacing: 10px;
+                            padding-left: 8px;
+                            spacing: 8px;
                             Note { text: n >= 9 ? "" : (ask.custom ? "Alt+" : "") + (n + 1); }
                             Words { text: choice.text; horizontal-stretch: 0; }
                             Note { text: choice.note; overflow: elide; horizontal-stretch: 1; }
@@ -480,7 +480,7 @@ component Composer inherits VerticalLayout {
             for one in data.queued: Card {
                 HorizontalLayout {
                     padding: 4px;
-                    padding-left: 14px;
+                    padding-left: 12px;
                     spacing: 8px;
                     Note { text: "Steering"; }
                     Words { text: one.text; overflow: elide; horizontal-stretch: 1; }
@@ -490,16 +490,16 @@ component Composer inherits VerticalLayout {
         }
     }
     Rectangle {
-        border-radius: Theme.card;
+        border-radius: Theme.input;
         background: input.has-focus ? Theme.raise2 : Theme.raise;
         border-width: 1px;
         border-color: input.has-focus ? Theme.accent : Theme.line-rest;
-        animate background, border-color { duration: 180ms; easing: ease-out; }
+        animate background, border-color { duration: Motion.move; easing: ease-out; }
         VerticalLayout {
             padding: 8px;
             spacing: 4px;
             if data.attached.length > 0: HorizontalLayout {
-                spacing: 6px;
+                spacing: 8px;
                 alignment: start;
                 for name[n] in data.attached: Button { text: name; icon: "x"; small: true; fill: true; clicked => { Do.run("detach", n); } }
             }
@@ -537,7 +537,7 @@ component Composer inherits VerticalLayout {
                 }
             }
             HorizontalLayout {
-                spacing: 2px;
+                spacing: 4px;
                 Button { text: data.agent; on: true; small: true; ink: Theme.accent; label: "Agent"; clicked => { Do.run("agents", ""); } }
                 Button { text: data.model; small: true; label: "Model"; clicked => { Do.run("models", ""); } }
                 if data.variant != "": Button { text: data.variant; small: true; label: "Variant"; clicked => { Do.run("variants", ""); } }
@@ -557,20 +557,30 @@ component StartAction inherits Card {
     in property <Item> action;
     height: 76px;
     background: go.has-hover ? Theme.raise2 : Theme.raise;
-    animate background { duration: 160ms; easing: ease-out; }
+    animate background { duration: Motion.fade; easing: ease-out; }
     HorizontalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
-        spacing: 14px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
         VerticalLayout { alignment: center; Glyph { name: action.group; size: 22px; tint: Theme.accent; } }
         VerticalLayout {
             alignment: center;
-            spacing: 3px;
+            spacing: 4px;
             horizontal-stretch: 1;
             Words { text: action.text; font-size: Theme.reading; overflow: elide; }
             Note { text: action.note; font-size: Theme.body; overflow: elide; }
         }
-        VerticalLayout { alignment: center; Glyph { name: "chev"; tint: Theme.mute; } }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px; height: 16px;
+                Glyph {
+                    x: go.has-hover || go.focused ? 4px : 0px;
+                    animate x { duration: Motion.move; easing: Motion.settle; }
+                    name: "chev"; tint: go.has-hover || go.focused ? Theme.accent : Theme.mute;
+                }
+            }
+        }
     }
     go := Press { label: action.text; clicked => { Do.run(action.id, ""); } }
 }
@@ -654,12 +664,31 @@ export component Main inherits Window {
     property <string> layout-mode: narrow ? "narrow" : compact ? "medium" : "wide";
     changed layout-mode => { Do.run("resize", self.layout-mode); }
     property <bool> drawer: (show-sidebar && compact) || (show-sessions && narrow);
+    // Keep progress outside conditional elements so closing removes controls immediately.
+    property <float> left-in;
+    property <float> right-in;
+    property <float> suggestions-in;
+    property <float> leader-in;
+    property <float> notice-in;
+    property <float> dialog-in;
+    property <bool> left-open: show-sessions && narrow;
+    property <bool> right-open: show-sidebar && compact;
+    property <bool> suggesting: suggestions.length > 0 && layer == 0;
+    changed left-open => { left-in = left-open ? 1 : 0; }
+    changed right-open => { right-in = right-open ? 1 : 0; }
+    changed suggesting => { suggestions-in = suggesting ? 1 : 0; }
+    changed leader => { leader-in = leader != "" ? 1 : 0; }
+    changed toast => { notice-in = toast != "" ? 1 : 0; }
+    changed dialog => { dialog-in = dialog != "" ? 1 : 0; }
+    animate left-in, right-in { duration: Motion.slide; easing: ease-out; }
+    animate suggestions-in, leader-in, dialog-in { duration: Motion.move; easing: ease-out; }
+    animate notice-in { duration: Motion.fade; easing: ease-out; }
     property <int> layer: dialog != "" ? 2 : drawer ? 1 : 0;
     changed layer => { Navigation.layer = self.layer; }
 
     pulse-timer := Timer {
-        interval: 650ms;
-        running: true;
+        interval: 650ms * max(0.6, Theme.pace);
+        running: Motion.moves;
         triggered => { root.pulse = !root.pulse; }
     }
 
@@ -691,15 +720,16 @@ export component Main inherits Window {
                             horizontal-stretch: 1;
                             border-radius: Theme.control;
                             background: tab.here || over.has-hover || close.has-hover ? Theme.raise2 : transparent;
-                            animate background { duration: 150ms; easing: ease-out; }
-                            if tab.here: Rectangle {
+                            animate background { duration: Motion.fade; easing: ease-out; }
+                            Rectangle {
                                 y: parent.height - 3px;
-                                x: 16px;
-                                width: parent.width - 32px;
+                                x: (parent.width - self.width) / 2;
+                                width: tab.here ? parent.width - 32px : 0px;
+                                opacity: tab.here ? 1 : 0;
                                 height: 2px;
                                 border-radius: 1px;
                                 background: Theme.accent;
-                                animate opacity { duration: 180ms; }
+                                animate width, opacity { duration: Motion.move; easing: ease-out; }
                             }
                             over := TouchArea {
                                 mouse-cursor: pointer;
@@ -713,8 +743,8 @@ export component Main inherits Window {
                                 }
                             }
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 6px;
+                                padding-left: 8px;
+                                padding-right: 8px;
                                 spacing: 8px;
                                 VerticalLayout { alignment: center; Dot { state: tab.state; pulse: root.pulse; } }
                                 Words { text: tab.title; overflow: elide; horizontal-stretch: 1; color: tab.here ? Theme.fg : Theme.mute; }
@@ -738,6 +768,7 @@ export component Main inherits Window {
                     details-button := Button { icon: "panel"; label: "Session details"; on: root.show-sidebar; clicked => { Do.run("sidebar", ""); } }
                 }
                 if root.toast != "" && root.layer == 0: Rectangle {
+                    opacity: root.notice-in;
                     height: 26px;
                     background: Theme.raise2;
                     Words { x: 8px; width: parent.width - 16px; text: root.toast; overflow: elide; horizontal-alignment: center; }
@@ -797,21 +828,22 @@ export component Main inherits Window {
             }
         }
 
-        if root.show-sidebar && root.compact: Rectangle {
+        if root.right-open: Rectangle {
             x: 0px;
             y: 50px;
             width: parent.width;
             height: parent.height - 50px;
             background: Theme.shade;
-            animate opacity { duration: 160ms; }
+            opacity: root.right-in;
             TouchArea {
                 clicked => { Do.run("sidebar", ""); }
                 accessible-role: button;
                 accessible-label: "Close sidebar";
             }
         }
-        if root.show-sidebar && root.compact: Rectangle {
-            x: parent.width - self.width - 8px;
+        if root.right-open: Rectangle {
+            x: parent.width - self.width - 8px + 24px * (1 - root.right-in);
+            opacity: 0.65 + 0.35 * root.right-in;
             y: 50px;
             width: min(340px, parent.width - 32px);
             height: parent.height - 58px;
@@ -825,13 +857,15 @@ export component Main inherits Window {
             Aside { x: 8px; width: parent.width - 12px; data: root.sidebar; prompt: root.prompt; pulse: root.pulse; narrow: true; }
         }
 
-        if root.show-sessions && root.narrow: Rectangle {
+        if root.left-open: Rectangle {
+            opacity: root.left-in;
             x: 0px; y: 50px; width: parent.width; height: parent.height - 50px;
             background: Theme.shade;
             TouchArea { clicked => { Do.run("sessions-panel", ""); } }
         }
-        if root.show-sessions && root.narrow: Rectangle {
-            x: 0px; y: 50px; width: min(300px, parent.width - 32px); height: parent.height - 58px;
+        if root.left-open: Rectangle {
+            opacity: 0.65 + 0.35 * root.left-in;
+            x: -24px * (1 - root.left-in); y: 50px; width: min(300px, parent.width - 32px); height: parent.height - 58px;
             background: Theme.bg;
             border-radius: Theme.panel;
             border-width: 1px;
@@ -841,11 +875,12 @@ export component Main inherits Window {
             clip: true;
             NavPanel { x: 8px; width: parent.width - 12px; data: root.nav; narrow: root.narrow; }
         }
-        if root.suggestions.length > 0 && root.layer == 0: Card {
+        if root.suggesting: Card {
             x: composer.absolute-position.x;
             width: composer.width;
             height: min(238px, min(root.height * 0.4, 12px + 36px * root.suggestions.length));
-            y: composer.absolute-position.y - self.height - 6px;
+            y: composer.absolute-position.y - self.height - 8px * root.suggestions-in;
+            opacity: root.suggestions-in;
             border-width: 1px;
             border-color: Theme.line-rest;
             drop-shadow-blur: 12px;
@@ -869,7 +904,8 @@ export component Main inherits Window {
         }
         if root.leader != "": Rectangle {
             x: (parent.width - self.width) / 2;
-            y: parent.height - self.height;
+            y: parent.height - self.height + 12px * (1 - root.leader-in);
+            opacity: root.leader-in;
             width: min(parent.width, 760px);
             height: hints.preferred-height;
             background: Theme.bg;
@@ -885,19 +921,17 @@ export component Main inherits Window {
         veil := Rectangle {
             visible: root.dialog != "";
             background: Theme.shade;
-            opacity: root.dialog != "" ? 1 : 0;
-            animate opacity { duration: 150ms; easing: ease-out; }
+            opacity: root.dialog-in;
             TouchArea { clicked => { Do.run("shut", ""); } }
             Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: max(12px, min(parent.height * 0.1, parent.height - self.height - 12px));
+                y: max(12px, min(parent.height * 0.1, parent.height - self.height - 12px)) + 12px * (1 - root.dialog-in);
                 width: min(parent.width - 24px, root.dialog == "image" ? parent.width - 48px : root.dialog == "shell" || root.dialog == "diff" || root.dialog == "aside" ? 760px : 640px);
                 height: root.dialog == "image" ? parent.height - 48px : root.dialog == "diff" ? min(parent.height - 24px, min(parent.height * 0.8, 184px + root.diff-lines.length * 22px)) : root.dialog == "shell" || root.dialog == "aside" ? parent.height * 0.7 : min(parent.height - 24px, min(600px, (root.dialog == "guard" ? 312px : 162px) + root.items.length * 40px));
                 background: Theme.bg;
                 border-radius: Theme.panel;
                 border-width: 1px;
                 border-color: Theme.line-rest;
-                animate y { duration: 170ms; easing: ease-out; }
                 TouchArea { }
                 if root.dialog == "image": PagedView {
                     by: root.dialog-by; step: root.dialog-step;
@@ -915,22 +949,23 @@ export component Main inherits Window {
                 VerticalLayout {
                     visible: root.dialog != "image";
                     padding: 16px;
-                    spacing: 10px;
+                    spacing: 8px;
                     HorizontalLayout {
-                        spacing: 10px;
+                        spacing: 8px;
                         VerticalLayout { alignment: center; Glyph { name: root.dialog == "guard" ? "shield" : root.dialog == "shell" ? "term" : root.dialog == "diff" ? "diff" : root.dialog == "aside" ? "bulb" : "search"; tint: Theme.accent; size: 20px; } }
                         Words { text: root.dialog-title; font-size: Theme.heading; horizontal-stretch: 1; }
                         Button { layer: 2; icon: "x"; label: "Close"; small: true; clicked => { Do.run("shut", ""); } }
                     }
                     Card {
-                        height: root.dialog == "list" ? 46px : 0px;
+                        height: root.dialog == "list" ? 44px : 0px;
+                        border-radius: Theme.input;
                         visible: root.dialog == "list";
                         search := TextInput {
-                            x: 14px;
-                            width: parent.width - 28px;
+                            x: 16px;
+                            width: parent.width - 32px;
                             color: Theme.fg;
                             font-family: Theme.font;
-                            font-size: 16px;
+                            font-size: Theme.body;
                             vertical-alignment: center;
                             single-line: true;
                             accessible-label: "Search";
@@ -946,7 +981,7 @@ export component Main inherits Window {
                             spacing: 8px;
                             for stat in root.stats: Card {
                                 VerticalLayout {
-                                    padding: 10px;
+                                    padding: 8px;
                                     Words { text: stat.note; font-size: Theme.heading; color: Theme.accent; }
                                     Note { text: stat.text; overflow: elide; }
                                 }
@@ -957,11 +992,11 @@ export component Main inherits Window {
                     if root.dialog == "shell": Rectangle {
                         vertical-stretch: 1;
                         background: Theme.raise;
-                        border-radius: 12px;
+                        border-radius: Theme.card;
                         PagedView {
                             by: root.dialog-by; step: root.dialog-step;
                             VerticalLayout {
-                                padding: 14px;
+                                padding: 12px;
                                 Mono { text: root.shell-output; color: Theme.fg; }
                             }
                         }
@@ -969,16 +1004,16 @@ export component Main inherits Window {
                     if root.dialog == "diff": Rectangle {
                         vertical-stretch: 1;
                         background: Theme.raise;
-                        border-radius: 12px;
+                        border-radius: Theme.card;
                         PagedView {
                             by: root.dialog-by; step: root.dialog-step;
                             VerticalLayout {
-                                padding: 14px;
+                                padding: 12px;
                                 alignment: start;
                                 for line in root.diff-lines: Rectangle {
                                     background: line.id == "hunk" ? Theme.raise2 : transparent;
                                     HorizontalLayout {
-                                        padding: 2px;
+                                        padding: 4px;
                                         Mono {
                                             text: line.text;
                                             color: line.id == "add" ? Theme.green : line.id == "remove" ? Theme.red : line.id == "hunk" ? Theme.accent : Theme.fg;
@@ -991,12 +1026,12 @@ export component Main inherits Window {
                     }
                     if root.dialog == "aside": VerticalLayout {
                         vertical-stretch: 1;
-                        spacing: 10px;
+                        spacing: 8px;
                         Rectangle {
                             background: Theme.raise;
                             border-radius: Theme.card;
                             VerticalLayout {
-                                padding: 14px;
+                                padding: 12px;
                                 Note { text: "Side question"; }
                                 Words { text: root.aside-question; wrap: word-wrap; color: Theme.fg; }
                             }
@@ -1031,12 +1066,13 @@ export component Main inherits Window {
                                 width: chosen.visible-width;
                                 Rectangle {
                                     height: 40px;
-                                    border-radius: 12px;
+                                    border-radius: Theme.card;
                                     background: (n == root.at && root.dialog == "list") || pick.has-hover ? Theme.raise2 : transparent;
+                                animate background { duration: Motion.fade; easing: ease-out; }
                                     HorizontalLayout {
                                         padding-left: 12px;
                                         padding-right: 12px;
-                                        spacing: 10px;
+                                        spacing: 8px;
                                         Words { text: item.text; overflow: elide; horizontal-stretch: 0; max-width: parent.width * 0.65; }
                                         Note { text: item.note; overflow: elide; horizontal-stretch: 1; }
                                         Note { text: item.group; }
@@ -1084,7 +1120,7 @@ export component Main inherits Window {
                 drop-shadow-blur: 16px;
                 drop-shadow-color: Theme.shade;
                 HorizontalLayout {
-                    padding: 18px;
+                    padding: 16px;
                     spacing: 12px;
                     VerticalLayout { alignment: center; Glyph { name: "clip"; tint: Theme.accent; size: 24px; } }
                     VerticalLayout { alignment: center; Words { text: "Drop to attach"; } Note { text: "Files, pictures, or text for this prompt"; } }
