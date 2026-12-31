@@ -3724,6 +3724,14 @@ impl App {
             }
             "diff" => self.open_diff(arg),
             "copy-diff" => self.copy(&self.diff_text.clone(), "Diff"),
+            "about" => {
+                self.dialog = Dialog {
+                    kind: "about",
+                    title: "About breadcode".into(),
+                    ..Dialog::default()
+                };
+                self.show_dialog();
+            }
             "add-todo" => self.entry("Add a todo", "", Entry::Todo),
             "toggle-todo" => self.edit_todos(|list| {
                 if let Some(t) = list.iter_mut().find(|t| t.id == arg) {
@@ -4785,6 +4793,7 @@ const OWN: &[Own] = &[
         "",
     ),
     own("Show the changed files", "diff", 'd', "diff"),
+    own("About breadcode", "about", ' ', ""),
     own("Add a todo", "add-todo", ' ', ""),
     own("Ask a side question (/btw)", "aside", ' ', "btw"),
     own("Close tab", "close-here", 'w', ""),

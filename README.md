@@ -144,3 +144,11 @@ appearance settings, in `~/.config/breadcode/config.toml`.
   automatically.
 - Test windows use a private headless session, not a live one.
 - Nothing is sent anywhere except the OpenCode server the user chose.
+
+## License
+
+The source code in this repository is licensed under the MIT License; see
+[LICENSE](LICENSE).
+
+Third-party components and their licences are listed in
+[THIRD_PARTY.md](THIRD_PARTY.md).

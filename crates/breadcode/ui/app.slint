@@ -1,4 +1,4 @@
-import { ListView, ScrollView } from "std-widgets.slint";
+import { AboutSlint, ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Button, Glyph, Meter, Mono, Navigation, Note, Press, Words } from "parts.slint";
 import { Do, Line, Part, Transcript, UiRow } from "transcript.slint";
@@ -945,6 +945,7 @@ export component Main inherits Window {
                     sessions-button := Button { icon: "panel-left"; label: "Sessions sidebar"; on: root.show-sessions; clicked => { Do.run("sessions-panel", ""); } }
                     find-button := Button { icon: "search"; label: "Search sessions"; clicked => { Do.run("sessions", ""); } }
                     details-button := Button { icon: "panel"; label: "Session details"; on: root.show-sidebar; clicked => { Do.run("sidebar", ""); } }
+                    Button { icon: "note"; label: "About"; clicked => { Do.run("about", ""); } }
                 }
                 if root.toast != "" && root.layer == 0: Rectangle {
                     opacity: root.notice-in;
@@ -1122,7 +1123,7 @@ export component Main inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: max(12px, min(parent.height * 0.1, parent.height - self.height - 12px)) + 12px * (1 - root.dialog-in);
                 width: min(parent.width - 24px, root.dialog == "image" ? parent.width - 48px : root.dialog == "shell" || root.dialog == "diff" || root.dialog == "aside" ? 760px : 640px);
-                height: root.dialog == "image" ? parent.height - 48px : root.dialog == "diff" ? min(parent.height - 24px, min(parent.height * 0.8, 184px + root.diff-lines.length * 22px)) : root.dialog == "shell" || root.dialog == "aside" ? parent.height * 0.7 : min(parent.height - 24px, min(600px, (root.dialog == "guard" ? 312px : 162px) + root.items.length * 40px));
+                height: root.dialog == "image" ? parent.height - 48px : root.dialog == "diff" ? min(parent.height - 24px, min(parent.height * 0.8, 184px + root.diff-lines.length * 22px)) : root.dialog == "shell" || root.dialog == "aside" ? parent.height * 0.7 : root.dialog == "about" ? min(parent.height - 24px, 300px) : min(parent.height - 24px, min(600px, (root.dialog == "guard" ? 312px : 162px) + root.items.length * 40px));
                 background: Theme.bg;
                 border-radius: Theme.panel;
                 border-width: 1px;
@@ -1147,7 +1148,7 @@ export component Main inherits Window {
                     spacing: Theme.base;
                     HorizontalLayout {
                         spacing: Theme.base;
-                        VerticalLayout { alignment: center; Glyph { name: root.dialog == "guard" ? "shield" : root.dialog == "shell" ? "term" : root.dialog == "diff" ? "diff" : root.dialog == "aside" ? "bulb" : "search"; tint: Theme.accent; size: 20px; } }
+                        VerticalLayout { alignment: center; Glyph { name: root.dialog == "guard" ? "shield" : root.dialog == "shell" ? "term" : root.dialog == "diff" ? "diff" : root.dialog == "aside" ? "bulb" : root.dialog == "about" ? "note" : "search"; tint: Theme.accent; size: 20px; } }
                         Words { text: root.dialog-title; font-size: Theme.heading; horizontal-stretch: 1; }
                         Button { layer: 2; icon: "x"; label: "Close"; small: true; clicked => { Do.run("shut", ""); } }
                     }
@@ -1166,6 +1167,12 @@ export component Main inherits Window {
                             accessible-label: "Search";
                             edited => { Do.run("query", self.text); }
                         }
+                    }
+                    if root.dialog == "about": VerticalLayout {
+                        spacing: 10px;
+                        Words { text: "breadcode"; font-size: Theme.heading; }
+                        Note { text: "Coding agent desktop client built with Slint."; }
+                        AboutSlint { height: 140px; }
                     }
                     if root.dialog == "guard": VerticalLayout {
                         spacing: Theme.base;
