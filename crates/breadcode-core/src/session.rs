@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 pub struct Session {
     pub id: String,
     pub messages: Vec<Value>,
-    // Assistant messages first seen on the event stream, not yet in a snapshot.
+    // Delivered prompts and replies seen on the stream but not yet in a snapshot.
     pending: HashSet<String>,
     /// Prompts sent while working, not yet taken up.
     pub queued: Vec<(String, String)>,
@@ -113,8 +113,7 @@ impl Session {
         } else {
             0
         };
-        self.pending
-            .retain(|id| !seen.contains(id) && !page.is_empty());
+        self.pending.retain(|id| !seen.contains(id));
         let mut tail = Vec::new();
         for (n, m) in old.into_iter().enumerate() {
             let id = text(&m["id"]);
@@ -278,6 +277,7 @@ impl Session {
                     if let Some(said) = said
                         && !self.messages.iter().any(|m| m["id"] == id)
                     {
+                        self.pending.insert(id.to_owned());
                         self.messages
                             .push(json!({"id": id, "type": "user", "text": said, "time": {"created": at}}));
                         return Change::Updated;
@@ -556,6 +556,50 @@ mod tests {
             Change::Reload
         );
         assert!(!s.running);
+    }
+
+    #[test]
+    fn empty_initial_snapshot_cannot_erase_first_delivery() {
+        let mut s = Session::new("s");
+        s.queued.push(("first".into(), "hello".into()));
+        s.apply(&event(
+            "session.inbox.delivered",
+            json!({"inboxID":"first"}),
+        ));
+        s.load(vec![]);
+        assert_eq!(s.messages[0]["text"], "hello");
+        s.load(vec![json!({"id":"first","type":"user","text":"hello"})]);
+        s.load(vec![]);
+        assert!(s.messages.is_empty());
+    }
+
+    #[test]
+    fn stale_refresh_between_delivery_and_reply_keeps_the_prompt() {
+        let mut s = Session::new("s");
+        let prior = json!({"type":"assistant","id":"m3","content":[]});
+        s.load(vec![prior.clone()]);
+        run(
+            &mut s,
+            &[
+                (
+                    "session.inbox.enqueued",
+                    json!({"inboxID":"m1","item":{"type":"user","payload":{"text":"resume"}}}),
+                ),
+                ("session.inbox.delivered", json!({"inboxID":"m1"})),
+                (
+                    "session.text.delta",
+                    json!({"assistantMessageID":"m4","delta":"Checking"}),
+                ),
+            ],
+        );
+        s.load_page(vec![prior.clone()], true);
+        assert_eq!(s.messages[1]["text"], "resume");
+        assert_eq!(s.messages[2]["content"][0]["text"], "Checking");
+        let canonical =
+            json!({"type":"user","id":"m1","text":"resume","files":[{"name":"image.png"}]});
+        s.load(vec![prior, canonical.clone()]);
+        assert_eq!(s.messages.len(), 3);
+        assert_eq!(s.messages[1], canonical);
     }
 
     #[test]
