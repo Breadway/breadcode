@@ -12,6 +12,14 @@ service and real sessions.
   and usage limits. Click a running shell for live output, or a subagent for its
   session. Ctrl+X then L searches all sessions, and `/resume` (or `/sessions`)
   switches sessions too.
+  Below 1400 logical pixels, details open in a drawer. Below 1050, sessions
+  do too. Escape closes the drawer before acting on the conversation.
+- **Keyboard navigation:** Ctrl+Shift+X works as a leader even with a draft;
+  Ctrl+X remains available to cut text. Tab and Shift+Tab move between
+  controls, Enter or Space activates them, and Alt+A cycles agents. When a
+  question accepts typed answers, use Alt+1 through Alt+9 for choices. Enter
+  and Escape approve once or reject only with an empty, focused prompt and
+  no suggestions open.
 - **The transcript** folds steps, shows tool calls, diffs, images and Markdown,
   and follows new replies while you are at the bottom. Ctrl+X then V cycles
   folded, every step, or every step opened. Ctrl+X then D opens the changed

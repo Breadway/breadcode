@@ -227,7 +227,7 @@ component Line inherits Rectangle {
                         Mono { text: data.title; horizontal-stretch: 1; }
                     }
                     if data.text != "": Mono { text: data.text; color: data.kind == "diff" ? Theme.fg : Theme.mute; }
-                    if data.note != "": Note { text: data.note; }
+                    if data.note != "": Note { text: data.note; color: data.tone == 1 ? Theme.amber : Theme.fg; }
                 }
             }
         }
@@ -363,7 +363,9 @@ export component Transcript inherits Rectangle {
         // this is only read while the reader is scrolling.
         changed content-y => {
             if root.moving {
-                if self.content-y > root.last-y + 1px && self.content-y > min(0px, self.visible-height - self.content-height) + 2px {
+                // Re-measuring wrapped lines can move the viewport within the
+                // end zone. Use the same threshold to detach and reattach.
+                if self.content-y > root.last-y + 1px && !root.at-end {
                     root.heading = 1;
                     root.stick = false;
                 } else if self.content-y < root.last-y - 1px {

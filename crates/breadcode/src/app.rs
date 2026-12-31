@@ -177,6 +177,7 @@ pub struct App {
     sidebar: bool,
     sessions_open: bool,
     narrow: bool,
+    details_drawer: bool,
     collapsed: HashSet<String>,
     todos: HashMap<String, Vec<TodoItem>>,
     diff_text: String,
@@ -310,6 +311,29 @@ fn item(
         note: note.into(),
         ..Item::default()
     }
+}
+
+// The first line is the file summary. Keep the original patch for copying.
+fn diff_lines(diff: &str) -> Vec<Item> {
+    let mut in_hunk = false;
+    diff.lines()
+        .enumerate()
+        .map(|(i, line)| {
+            let kind = if i == 0 {
+                "file"
+            } else if line.starts_with("@@") {
+                in_hunk = true;
+                "hunk"
+            } else if in_hunk && line.starts_with('+') {
+                "add"
+            } else if in_hunk && line.starts_with('-') {
+                "remove"
+            } else {
+                "context"
+            };
+            item(kind, line, "")
+        })
+        .collect()
 }
 
 fn now_ms() -> u64 {
@@ -449,6 +473,7 @@ impl App {
             sidebar: true,
             sessions_open: true,
             narrow: false,
+            details_drawer: false,
             collapsed: HashSet::new(),
             todos,
             diff_text: String::new(),
@@ -473,11 +498,12 @@ impl App {
             limits_timer: slint::Timer::default(),
             tick_timer: slint::Timer::default(),
         };
-        let narrow = ui.window().size().width < 1100;
+        let narrow = ui.get_narrow();
         let app = {
             let mut app = app;
             app.narrow = narrow;
-            app.sidebar = !narrow && app.config.window.details;
+            app.details_drawer = ui.get_compact();
+            app.sidebar = !app.details_drawer && app.config.window.details;
             app.sessions_open = !narrow && app.config.window.sidebar;
             app
         };
@@ -1598,6 +1624,26 @@ impl App {
             rows.extend(view::rows_from(&open.session, start, &show, &|m| {
                 Self::name_of(&self.models, m)
             }));
+            // Identify the exact tool, even when several commands run in parallel.
+            if let Some(request) = self.asks.permission(&open.session.id) {
+                let source = &request["source"];
+                if let (Some(mid), Some(tid)) =
+                    (source["messageID"].as_str(), source["id"].as_str())
+                    && let Some(message) = open.session.messages.iter().find(|m| m["id"] == mid)
+                    && let Some(index) = message["content"]
+                        .as_array()
+                        .and_then(|parts| parts.iter().position(|p| p["id"] == tid))
+                {
+                    let key = format!("{mid}:{index}");
+                    for row in rows
+                        .iter_mut()
+                        .filter(|r| r.key == key && matches!(r.kind, "command" | "step"))
+                    {
+                        row.note = "Waiting for approval".into();
+                        row.tone = 1;
+                    }
+                }
+            }
         }
         // Only what changed is replaced, so that the view stays where it is.
         for (index, row) in rows.iter().enumerate() {
@@ -2388,6 +2434,7 @@ impl App {
     }
 
     fn open_tab(&mut self, id: &str) {
+        self.close_drawer();
         if !self.tabs.iter().any(|t| t == id) {
             self.tabs.push(id.to_owned());
         }
@@ -2415,6 +2462,7 @@ impl App {
     }
 
     fn new_session(&mut self) {
+        self.close_drawer();
         self.restored = true;
         self.keep_draft();
         self.folder = self.folder_here();
@@ -3103,9 +3151,12 @@ impl App {
         ui.set_items(model_of(items));
         ui.set_at(self.dialog.at as i32);
         ui.set_dialog_title(self.dialog.title.as_str().into());
+        if !self.dialog.kind.is_empty() && ui.get_dialog().is_empty() {
+            ui.set_toast(SharedString::new());
+        }
         ui.set_dialog(self.dialog.kind.into());
         ui.set_shell_output(self.shell_output.as_str().into());
-        ui.set_diff_text(self.diff_text.as_str().into());
+        ui.set_diff_lines(model_of(diff_lines(&self.diff_text)));
         ui.set_aside_question(self.aside_question.as_str().into());
         ui.set_aside_answer(
             StyledText::from_markdown(&self.aside_answer)
@@ -3114,7 +3165,7 @@ impl App {
         self.record();
         match self.dialog.kind {
             "list" => ui.invoke_focus_dialog(),
-            "" => ui.invoke_focus_prompt(),
+            "" if !self.drawer_open() => ui.invoke_focus_prompt(),
             _ => ui.invoke_focus_keys(),
         }
     }
@@ -3390,6 +3441,31 @@ impl App {
         }
     }
 
+    fn drawer_open(&self) -> bool {
+        (self.narrow && self.sessions_open) || (self.details_drawer && self.sidebar)
+    }
+
+    fn close_drawer(&mut self) {
+        if self.narrow {
+            self.sessions_open = false;
+        }
+        if self.details_drawer {
+            self.sidebar = false;
+        }
+    }
+
+    fn panel_changed(&mut self) {
+        self.hide_suggestions();
+        self.draw();
+        if let Some(ui) = self.ui.upgrade() {
+            if self.drawer_open() {
+                ui.invoke_focus_keys();
+            } else if self.dialog.kind.is_empty() {
+                ui.invoke_focus_prompt();
+            }
+        }
+    }
+
     /// Everything that can be asked for by name, pressed or typed.
     pub fn run(&mut self, what: &str, arg: &str) {
         if self.leader && what != "resize" {
@@ -3397,25 +3473,24 @@ impl App {
         }
         match what {
             "resize" => {
-                let narrow = arg == "narrow";
-                if narrow != self.narrow {
-                    if narrow {
-                        self.wide_panels = (self.sidebar, self.sessions_open);
-                        self.sidebar = false;
-                        self.sessions_open = false;
-                    } else {
-                        (self.sidebar, self.sessions_open) = self.wide_panels;
-                    }
-                    self.narrow = narrow;
+                if !self.details_drawer {
+                    self.wide_panels.0 = self.sidebar;
                 }
-                self.draw();
+                if !self.narrow {
+                    self.wide_panels.1 = self.sessions_open;
+                }
+                self.narrow = arg == "narrow";
+                self.details_drawer = arg != "wide";
+                self.sidebar = !self.details_drawer && self.wide_panels.0;
+                self.sessions_open = !self.narrow && self.wide_panels.1;
+                self.panel_changed();
             }
             "sessions-panel" => {
                 self.sessions_open = !self.sessions_open;
-                if self.sessions_open && self.narrow {
+                if self.sessions_open && self.details_drawer {
                     self.sidebar = false;
                 }
-                self.draw();
+                self.panel_changed();
             }
             "project" => {
                 if !self.collapsed.remove(arg) {
@@ -3424,6 +3499,7 @@ impl App {
                 self.draw();
             }
             "diff" => self.open_diff(arg),
+            "copy-diff" => self.copy(&self.diff_text.clone(), "Diff"),
             "add-todo" => self.entry("Add a todo", "", Entry::Todo),
             "toggle-todo" => self.edit_todos(|list| {
                 if let Some(t) = list.iter_mut().find(|t| t.id == arg) {
@@ -3451,10 +3527,6 @@ impl App {
             "aside" => self.entry("Ask a side question", "", Entry::Aside),
             "shell" => self.open_shell(arg),
             "subagent" => self.go(arg),
-            "show-active" => {
-                self.sidebar = true;
-                self.draw_sidebar();
-            }
             "toggle" => {
                 if !self.unfolded.remove(arg) {
                     self.unfolded.insert(arg.to_owned());
@@ -3543,9 +3615,12 @@ impl App {
                 self.close(&here);
             }
             "new" => self.new_session(),
-            "sidebar" => {
-                self.sidebar = !self.sidebar;
-                self.draw_sidebar();
+            "sidebar" | "show-active" => {
+                self.sidebar = what == "show-active" || !self.sidebar;
+                if self.sidebar && self.narrow {
+                    self.sessions_open = false;
+                }
+                self.panel_changed();
             }
             "sessions" => {
                 let all = self
@@ -3617,6 +3692,15 @@ impl App {
                 self.list_dialog("Skills", all);
             }
             "palette" => {
+                let leader = if self
+                    .ui
+                    .upgrade()
+                    .is_some_and(|ui| !ui.get_draft().is_empty())
+                {
+                    "Ctrl Shift X"
+                } else {
+                    "Ctrl X"
+                };
                 let mut all: Vec<(Item, Act)> = OWN
                     .iter()
                     .map(|c| {
@@ -3632,7 +3716,7 @@ impl App {
                         one.group = if c.letter == ' ' {
                             SharedString::new()
                         } else {
-                            format!("Ctrl X {}", c.letter.to_ascii_uppercase()).into()
+                            format!("{leader} {}", c.letter.to_ascii_uppercase()).into()
                         };
                         (one, Act::Run(c.what, String::new()))
                     })
@@ -3917,6 +4001,21 @@ impl App {
             return false;
         }
         let letter = key.chars().next().unwrap_or(' ').to_ascii_lowercase();
+        if self.dialog.kind.is_empty() && self.drawer_open() {
+            if is(Key::Escape) {
+                self.close_drawer();
+                self.panel_changed();
+                return true;
+            }
+            // Tab, activation and scrolling belong to the drawer alone.
+            if self.leader && !matches!(letter, 'b' | 'i') {
+                self.lead(false);
+                return true;
+            }
+            if !(self.leader || control && letter == 'x') {
+                return false;
+            }
+        }
         if self.leader {
             self.lead(false);
             if let Some(n) = letter.to_digit(10).filter(|&n| n > 0) {
@@ -3961,6 +4060,9 @@ impl App {
                 }
                 return false;
             }
+            if !ui.get_search_focused() {
+                return false;
+            }
             if let Some(entry) = self.dialog.entry.clone() {
                 if is(Key::Return) {
                     self.submit_entry(entry, ui.get_query().into());
@@ -3985,6 +4087,9 @@ impl App {
         }
 
         let empty = ui.get_draft().is_empty();
+        if !ui.get_prompt_focused() && (is(Key::Return) || key == " ") {
+            return false;
+        }
         if !self.suggestions.is_empty() && !control && !shift && !alt {
             let n = self.suggestions.len();
             if is(Key::Escape) {
@@ -4010,7 +4115,7 @@ impl App {
             .is_some();
         if control {
             match letter {
-                'x' if empty => self.lead(true),
+                'x' if empty || shift || self.drawer_open() => self.lead(true),
                 'p' => self.run("palette", ""),
                 'r' => self.run("rename", ""),
                 't' if shift => return false,
@@ -4039,7 +4144,7 @@ impl App {
             self.near(if is(Key::UpArrow) { -1 } else { 1 });
             return true;
         }
-        if is(Key::Backtab) || shift && is(Key::Tab) {
+        if alt && letter == 'a' {
             let all: Vec<String> = self
                 .primary()
                 .iter()
@@ -4052,7 +4157,7 @@ impl App {
             }
             return true;
         }
-        if asking && empty {
+        if asking && empty && ui.get_prompt_focused() {
             if is(Key::Return) {
                 if shift {
                     return true;
@@ -4065,7 +4170,8 @@ impl App {
                 return true;
             }
         }
-        if empty
+        if !asking
+            && (alt || (empty && !ui.get_ask().custom))
             && let Some(form) = self.here.as_ref().and_then(|id| self.asks.form(id))
             && let Some(n) = letter.to_digit(10).filter(|&n| n > 0)
             && let Some(choice) =
@@ -4430,6 +4536,17 @@ const OWN: &[Own] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_headers_are_distinct_from_changes() {
+        let rows = diff_lines("file\n--- a\n+++ b\n@@ -1 +1 @@\n--- old\n+++ new\n equal");
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [
+                "file", "context", "context", "hunk", "remove", "add", "context"
+            ]
+        );
+    }
 
     #[test]
     fn concurrent_todo_updates_preserve_other_windows_and_invalid_data() {

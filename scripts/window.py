@@ -16,6 +16,7 @@ RUN = os.environ["RUN"]
 # This drives a window and a server, so it must never be the live ones.
 assert RUN.startswith("/tmp/bc."), RUN
 SHOTS = os.environ.get("SHOTS")
+WIDTH, HEIGHT = map(int, os.environ["SIZE"].split("x"))
 SCREEN = {**os.environ, "XDG_RUNTIME_DIR": f"{RUN}/r", "WAYLAND_DISPLAY": "wayland-1"}
 SERVER = f"http://127.0.0.1:{os.environ['SERVER_PORT']}"
 STATE = f"{RUN}/state.json"
@@ -27,6 +28,7 @@ CODES |= dict(zip("zxcvbnm", range(44, 51))) | dict(zip("1234567890", range(2, 1
 CODES |= {
     " ": 57,
     "enter": 28,
+    "tab": 15,
     "esc": 1,
     "down": 108,
     "up": 103,
@@ -131,7 +133,7 @@ class Keyboard:
 
     def move(self, x, y):
         now = int(time.monotonic() * 1000) & 0xFFFFFFFF
-        self.send(self.pointer, 1, struct.pack("IIIII", now, x, y, 1920, 1200))
+        self.send(self.pointer, 1, struct.pack("IIIII", now, x, y, WIDTH, HEIGHT))
         self.send(self.pointer, 4, b"")
         time.sleep(0.05)
 
@@ -340,7 +342,21 @@ def main(keys, app):
             and s["ask"]["detail"] == "echo hello from the tool"
         ),
     )
-    until("and shows as running meanwhile", has("command", note="Running"))
+    until(
+        "pending command waits for approval",
+        has("command", note="Waiting for approval"),
+    )
+    if WIDTH < 1050:
+        lead("b")
+        until("drawer covers permission", lambda s: s["sessions_open"])
+        keys.tap("enter")
+        keys.tap("tab")
+        keys.tap("esc")
+        until(
+            "drawer consumes Enter and Escape",
+            lambda s: not s["sessions_open"] and s["ask"]["kind"] == "permission",
+            4,
+        )
     shot("permission")
     keys.tap("enter")
     until("allowed once, the reply arrives", has("heading", text="Done"))
@@ -437,7 +453,19 @@ def main(keys, app):
         4,
     )
     keys.tap("esc")
-    keys.tap("2")
+    keys.type("2nd floor")
+    keys.tap("x", CTRL, SHIFT)
+    until(
+        "draft leader preserves a numeric answer",
+        lambda s: (
+            s["leader"] and s["draft"] == "2nd floor" and s["ask"]["kind"] == "question"
+        ),
+        4,
+    )
+    keys.tap("esc")
+    keys.tap("a", CTRL)
+    keys.tap("x", CTRL)
+    keys.tap("2", ALT)
     until(
         "answered by number, the agent goes on",
         lambda s: not s["ask"]["kind"] and not s["busy"],
@@ -494,12 +522,16 @@ def main(keys, app):
         4,
     )
     until('background shell stays listed as active', lambda s: any(a['kind']=='shell' and 'sleep 6' in a['title'] for a in s['active']), 4)
+    if WIDTH < 1400:
+        lead("i")
     click_active("shell")
     until('clicking an active shell opens its output', lambda s: s['dialog'] == 'shell' and 'sleep 6' in s['dialog_title'], 5)
     until('output updates live once it finishes', lambda s: s['dialog'] == 'shell' and 'finished in the background' in s['shell_output'], 10)
     shot('shell-output')
     keys.tap('esc')
     until('shell dialog closes', lambda s: s['dialog'] == '')
+    if WIDTH < 1400:
+        keys.tap("esc")
     until("and report when they end", has("ended", title="Shell finished"), 30)
     until("the turn after it ends", lambda s: not s["busy"])
     until('finished shell leaves the active list', lambda s: not any(a['kind']=='shell' for a in s['active']), 4)
@@ -511,8 +543,10 @@ def main(keys, app):
     until("child permission resolved", lambda s: not s["ask"]["kind"] and not s["busy"])
     prompt("start a child")
     until('a running subagent is listed as active', lambda s: any(a['kind']=='subagent' for a in s['active']), 10)
-    child = next(a['id'] for a in state()['active'] if a['kind']=='subagent')
-    shot('active-subagent')
+    if WIDTH < 1400:
+        lead("i")
+    shot("active-subagent")
+    child = next(a["id"] for a in state()["active"] if a["kind"] == "subagent")
     click_active("subagent")
     until('clicking a subagent opens its session', lambda s: s['here'] == child, 5)
     lead('w')
@@ -583,7 +617,7 @@ def main(keys, app):
             time.sleep(0.05)
         check(what, True)
 
-    keys.move(*(int(n) // 2 for n in os.environ.get("SIZE", "1920x1200").split("x")))
+    keys.move(WIDTH // 2, HEIGHT // 2)
     prompt("slow 200")
     until("a long streaming reply starts", lambda s: s["busy"] and any("word40 " in r["text"] for r in s["rows"]), 8)
     keys.wheel(1)

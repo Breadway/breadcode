@@ -22,8 +22,8 @@ export component Glyph inherits Rectangle {
             : name == "bolt" ? "M13 2L4 14h7l-1 8 9-12h-7z"
             : name == "folder" ? "M3 6h6l2 2.5h10V19H3z"
             : name == "plus" ? "M12 5v14M5 12h14"
-            : name == "panel" ? "M4 5h16v14H4zM15 5v14"
-            : name == "panel-left" ? "M4 5h16v14H4zM9 5v14"
+            : name == "panel" ? "M3 4h18v16H3zM14 4v16M17 8h1M17 12h1M17 16h1"
+            : name == "panel-left" ? "M3 4h18v16H3zM10 4v16M6 8h1M6 12h1M6 16h1"
             : name == "diff" ? "M12 4v10M7 9h10M7 19h10"
             : name == "up" ? "M12 19V5M6 11l6-6 6 6"
             : name == "down" ? "M12 5v14M6 13l6 6 6-6"
@@ -61,16 +61,40 @@ export component Mono inherits Text {
     wrap: word-wrap;
 }
 
-// Anything that is pressed.
+// Only the top layer participates in keyboard traversal.
+export global Navigation {
+    in-out property <int> layer;
+}
+
 export component Press inherits TouchArea {
+    in property <int> layer;
+    out property <bool> focused: target.has-focus;
     in property <string> label;
     mouse-cursor: pointer;
     accessible-role: button;
     accessible-label: label;
-    accessible-action-default => { self.clicked(); }
+    accessible-action-default => { if target.enabled { self.clicked(); } }
+    target := FocusScope {
+        enabled: root.enabled && root.layer == Navigation.layer;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if self.enabled && (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    if target.has-focus: Rectangle {
+        border-radius: Theme.control;
+        border-color: Theme.accent;
+        border-width: 2px;
+    }
 }
 
 export component Button inherits Rectangle {
+    in property <int> layer;
+    out property <bool> highlighted: press.has-hover || press.focused;
     in property <string> text;
     in property <string> icon;
     in property <string> label: text;
@@ -104,10 +128,11 @@ export component Button inherits Rectangle {
         if root.key != "": Note {
             text: root.key;
             color: root.ink;
-            opacity: 0.7;
+            opacity: 0.9;
         }
     }
     press := Press {
+        layer: root.layer;
         label: root.label;
         clicked => { root.clicked(); }
     }
