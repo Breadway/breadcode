@@ -96,6 +96,7 @@ export component Press inherits TouchArea {
 }
 
 export component Button inherits Rectangle {
+    in property <bool> ready;
     in property <int> layer;
     out property <bool> highlighted: press.has-hover || press.focused;
     in property <string> text;
@@ -108,7 +109,7 @@ export component Button inherits Rectangle {
     in property <bool> small;
     in property <color> ink: primary ? Theme.on : on ? Theme.accent : Theme.fg;
     callback clicked;
-    height: small ? 28px : 36px;
+    height: small ? Theme.small-button : Theme.button;
     min-width: self.height;
     horizontal-stretch: 0;
     border-radius: Theme.control;
@@ -117,13 +118,15 @@ export component Button inherits Rectangle {
     HorizontalLayout {
         padding-left: root.primary && root.text != "" ? 16px : 8px;
         padding-right: root.primary && root.text != "" ? 16px : 8px;
-        spacing: 8px;
+        spacing: Theme.base;
         alignment: center;
         if root.icon != "": VerticalLayout {
             alignment: center;
             Glyph {
                 name: root.icon; tint: root.ink;
-                transform-scale: press.pressed ? 0.86 : root.highlighted ? 1.12 : 1;
+                transform-scale: press.pressed ? 0.82 : root.highlighted ? 1.16 : root.ready ? 1.1 : 1;
+                transform-rotation: root.icon == "up" && root.ready ? 45deg : 0deg;
+                animate transform-rotation { duration: Motion.slide; easing: Motion.settle; }
                 animate transform-scale { duration: Motion.move; easing: Motion.settle; }
             }
         }

@@ -33,16 +33,16 @@ component Line inherits Rectangle {
 
     inside := VerticalLayout {
         if data.kind == "prompt": VerticalLayout {
-            padding-top: 16px;
-            padding-bottom: 8px;
+            padding-top: Theme.section;
+            padding-bottom: Theme.base;
             Rectangle {
                 border-radius: Theme.card;
                 background: Theme.raise2;
                 border-width: 1px;
                 border-color: Theme.line-rest;
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
+                    padding: Theme.wider;
+                    spacing: Theme.base;
                     TextInput {
                         text: data.text;
                         read-only: true;
@@ -59,10 +59,10 @@ component Line inherits Rectangle {
         }
         if data.kind == "text": HorizontalLayout {
             padding-left: 16px + data.indent * 8px + (data.indent > 0 ? (data.indent - 1) * 14px : 0px);
-            padding-right: 16px;
+            padding-right: Theme.section;
             padding-top: 5px;
             padding-bottom: 5px;
-            spacing: 8px;
+            spacing: Theme.base;
             if data.note != "": Words {
                 text: data.note;
                 color: Theme.mute;
@@ -85,22 +85,22 @@ component Line inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
         }
         if data.kind == "heading": VerticalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 12px;
-            padding-bottom: 4px;
+            padding-left: Theme.section;
+            padding-right: Theme.section;
+            padding-top: Theme.wider;
+            padding-bottom: Theme.tight;
             Words { text: data.text; font-size: Theme.heading; color: Theme.accent; wrap: word-wrap; }
         }
         if data.kind == "code": VerticalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 4px;
-            padding-bottom: 8px;
+            padding-left: Theme.section;
+            padding-right: Theme.section;
+            padding-top: Theme.tight;
+            padding-bottom: Theme.base;
             Rectangle {
                 border-radius: Theme.card;
                 background: Theme.raise;
                 VerticalLayout {
-                    padding: 12px;
+                    padding: Theme.wider;
                     TextInput {
                         text: data.text;
                         read-only: true;
@@ -115,10 +115,10 @@ component Line inherits Rectangle {
             }
         }
         if data.kind == "table": HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 8px;
-            padding-bottom: 8px;
+            padding-left: Theme.section;
+            padding-right: Theme.section;
+            padding-top: Theme.base;
+            padding-bottom: Theme.base;
             frame := Rectangle {
                 // No wider than the words need, when they are few.
                 property <length> wide: max(data.widths.length * 32px, min(root.width - 32px, data.total * 9px + data.widths.length * 24px));
@@ -133,9 +133,9 @@ component Line inherits Rectangle {
                         HorizontalLayout {
                             for cell[c] in line: VerticalLayout {
                                 width: max(32px, frame.wide * data.widths[c] / data.total);
-                                padding: 8px;
-                                padding-left: 12px;
-                                padding-right: 12px;
+                                padding: Theme.base;
+                                padding-left: Theme.wider;
+                                padding-right: Theme.wider;
                                 alignment: start;
                                 StyledText {
                                     text: cell;
@@ -163,8 +163,8 @@ component Line inherits Rectangle {
             property <color> ink: data.tone == 2 ? Theme.red : data.tone == 1 ? Theme.accent : Theme.mute;
             HorizontalLayout {
                 padding-left: data.kind == "step" ? 24px : 16px;
-                padding-right: 16px;
-                spacing: 8px;
+                padding-right: Theme.section;
+                spacing: Theme.base;
                 VerticalLayout {
                     alignment: center;
                     Glyph {
@@ -214,10 +214,10 @@ component Line inherits Rectangle {
                     clicked => { Do.run("toggle", data.key); }
                 }
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
+                    padding: Theme.wider;
+                    spacing: Theme.base;
                     if data.title != "": HorizontalLayout {
-                        spacing: 8px;
+                        spacing: Theme.base;
                         if data.kind == "command" || (data.kind == "output" && data.note == ""): Mono {
                             text: "$";
                             color: data.tone == 2 ? Theme.red : Theme.accent;
@@ -233,8 +233,8 @@ component Line inherits Rectangle {
         }
         if data.kind == "image": HorizontalLayout {
             padding-left: 24px;
-            padding-top: 4px;
-            padding-bottom: 8px;
+            padding-top: Theme.tight;
+            padding-bottom: Theme.base;
             Rectangle {
                 width: min(data.picture.width > 0 ? data.picture.width * 1px : 180px, min(640px, root.width - 48px));
                 height: data.picture.width > 0 ? self.width * data.picture.height / data.picture.width : 24px;
@@ -256,11 +256,11 @@ component Line inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
         }
         if data.kind == "note": VerticalLayout {
-            padding: 8px;
+            padding: Theme.base;
             Note { text: data.text; horizontal-alignment: center; wrap: word-wrap; }
         }
         if data.kind == "earlier": VerticalLayout {
-            padding: 8px;
+            padding: Theme.base;
             Rectangle {
                 height: 30px;
                 border-radius: Theme.control;
@@ -271,10 +271,10 @@ component Line inherits Rectangle {
             }
         }
         if data.kind == "foot": HorizontalLayout {
-            padding-left: 16px;
-            padding-top: 4px;
-            padding-bottom: 4px;
-            spacing: 8px;
+            padding-left: Theme.section;
+            padding-top: Theme.tight;
+            padding-bottom: Theme.tight;
+            spacing: Theme.base;
             Note { text: data.title; color: Theme.accent; horizontal-stretch: 0; }
             Note { text: data.text; horizontal-stretch: 0; }
             Rectangle { horizontal-stretch: 1; }
@@ -392,9 +392,14 @@ export component Transcript inherits Rectangle {
         }
     }
 
-    if !root.stick && !root.at-end: Rectangle {
+    property <bool> show-jump: !stick && !at-end;
+    property <float> jump-in;
+    changed show-jump => { jump-in = show-jump ? 1 : 0; }
+    animate jump-in { duration: Motion.move; easing: ease-out; }
+    if root.show-jump: Rectangle {
         x: (parent.width - self.width) / 2;
-        y: parent.height - 42px;
+        y: parent.height - 42px + 12px * (1 - root.jump-in);
+        opacity: root.jump-in;
         width: 140px;
         height: 30px;
         border-radius: Theme.control;

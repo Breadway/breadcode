@@ -1,4 +1,4 @@
-//! Bread's shared native palette, with live Knead accents and motion.
+//! Knead owns the live theme. Bread's native palette is the standalone fallback.
 
 use std::{
     env,
@@ -43,15 +43,27 @@ fn accent(theme: &Theme<'_>, value: Color) {
 pub fn from_knead(window: &Main, all: &Value, use_font: bool) {
     let theme = window.global::<Theme>();
     macro_rules! take {
-        ($($name:literal $set:ident,)*) => {
-            $(if let Some(value) = colour(&all[$name]) { theme.$set(value); })*
+        ($read:expr; $($name:literal $set:ident,)*) => {
+            $(if let Some(value) = $read(&all[$name]) { theme.$set(value); })*
         };
-    }
-    take! {
-        "red" set_red, "amber" set_amber, "green" set_green,
     }
     if let Some(value) = colour(&all["active_border"]) {
         accent(&theme, value);
+    }
+    take! { colour;
+        "panel_colour" set_bg, "text_colour" set_fg, "on_accent" set_on,
+        "raise" set_raise, "raise2" set_raise2, "mute" set_mute,
+        "red" set_red, "amber" set_amber, "green" set_green,
+        "shade" set_shade, "line_rest" set_line_rest,
+    }
+    take! { |v: &Value| v.as_f64().filter(|n| *n >= 0.0).map(|n| n as f32);
+        "text_body" set_body, "text_body" set_reading, "text_label" set_label,
+        "text_heading" set_heading, "text_note" set_note,
+        "radius_control" set_control, "radius_control" set_input,
+        "radius_card" set_card, "radius_panel" set_panel, "radius_row" set_row,
+        "space_base" set_base, "space_tight" set_tight, "space_wider" set_wider,
+        "space_section" set_section, "size_button" set_button,
+        "size_button_small" set_small_button,
     }
     let motion = all["motion"].as_str().unwrap_or("usual");
     theme.set_pace(match motion {

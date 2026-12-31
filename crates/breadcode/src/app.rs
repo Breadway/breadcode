@@ -2279,6 +2279,7 @@ impl App {
             });
         }
         ui.set_tabs(model_of(tabs));
+        ui.set_session_id(self.here.as_deref().unwrap_or_default().into());
         ui.set_nav(model_of(self.nav_rows()));
         ui.set_show_sessions(self.sessions_open);
         self.draw_rows(&ui, false);

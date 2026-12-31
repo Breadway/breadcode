@@ -62,8 +62,9 @@ service and real sessions.
   notes = true
   ```
 
-Breadcode uses the shared `bread-theme` palette for the BOS dark surfaces,
-wallpaper accent and contrasting button text. Motion follows Knead's usual,
+Breadcode follows Knead's live colours, type, spacing, corners and motion.
+Without Knead, `bread-theme` supplies the BOS dark surfaces, wallpaper accent
+and contrasting button text. Motion follows Knead's usual,
 calm, quick, bouncy or none setting. Instant mode also disables animations.
 
 Run `cargo test --locked` for the unit tests. After `cargo build --locked`, run

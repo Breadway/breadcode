@@ -6,8 +6,8 @@ export global Theme {
     in-out property <color> on: #11111b;
     in-out property <color> raise: #1a1a1a;
     in-out property <color> overlay: #d8d8d8;
-    out property <color> raise2: raise.mix(accent, 88%);
-    out property <color> mute: overlay.mix(bg, 76%);
+    in-out property <color> raise2: raise.mix(accent, 88%);
+    in-out property <color> mute: overlay.mix(bg, 76%);
     in-out property <color> red: #ff8674;
     in-out property <color> amber: #f0c36a;
     in-out property <color> green: #8fd694;
@@ -20,10 +20,17 @@ export global Theme {
     in-out property <length> body: 14px;
     in-out property <length> reading: 14px;
     in-out property <length> heading: 17px;
-    out property <length> control: 8px;
-    out property <length> input: 6px;
-    out property <length> card: 8px;
-    out property <length> panel: 8px;
+    in-out property <length> control: 8px;
+    in-out property <length> input: 6px;
+    in-out property <length> card: 8px;
+    in-out property <length> panel: 8px;
+    in-out property <length> row: 8px;
+    in-out property <length> tight: 4px;
+    in-out property <length> base: 8px;
+    in-out property <length> wider: 12px;
+    in-out property <length> section: 16px;
+    in-out property <length> button: 36px;
+    in-out property <length> small-button: 28px;
     in property <bool> reduced-motion;
     in property <float> pace: 1;
     in property <bool> bouncy;
@@ -38,5 +45,6 @@ export global Motion {
     out property <duration> slide: 260ms * pace;
     out property <duration> enter: 320ms * pace;
     out property <duration> turn: 450ms * pace;
+    out property <duration> wave: 1100ms * max(0.1, pace);
     out property <easing> settle: Theme.bouncy ? ease-out-back : ease-out;
 }
