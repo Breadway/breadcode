@@ -44,11 +44,12 @@ export global Motion {
     out property <duration> move: 200ms * pace;
     out property <duration> slide: 260ms * pace;
     out property <duration> enter: 320ms * pace;
+    out property <duration> panel: 360ms * pace;
     out property <duration> turn: 450ms * pace;
     out property <duration> wave: 1100ms * max(0.1, pace);
     // Lets the nth of a group follow the one before it.
     public pure function stagger(progress: float, n: int) -> float {
         return clamp((progress - min(n, 8) * 0.07) / 0.44, 0, 1);
     }
-    out property <easing> settle: ease-out-back;
+    out property <easing> settle: Theme.bouncy ? ease-out-back : cubic-bezier(0.22, 1, 0.36, 1);
 }

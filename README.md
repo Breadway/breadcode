@@ -66,7 +66,7 @@ Breadcode follows Knead's live colours, type, spacing, corners and motion.
 Without Knead, `bread-theme` supplies the BOS dark surfaces, wallpaper accent
 and contrasting button text. Motion follows Knead's usual,
 calm, quick, bouncy or none setting. Instant mode also disables animations.
-While a reply runs, light circles the prompt,
+While a reply runs, the prompt's outline gently pulses,
 and a turn that succeeds ends in confetti. `reduced_motion = true` turns all of
 it off.
 

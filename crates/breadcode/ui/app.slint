@@ -115,15 +115,12 @@ component Dot inherits Rectangle {
     animate width, height { duration: Motion.move; easing: ease-out; }
     animate background, opacity { duration: Motion.turn; easing: ease-in-out; }
     if (root.state == 1 || root.state == 2) && Motion.moves: Rectangle {
-        property <float> at: mod(animation-tick(), Motion.wave) / Motion.wave;
-        width: 7px + 16px * self.at;
-        height: self.width;
+        width: 13px; height: 13px; border-radius: 6.5px;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        border-radius: self.width / 2;
         border-width: 1.5px;
         border-color: root.state == 2 ? Theme.amber : Theme.accent;
-        opacity: 1 - self.at;
+        opacity: 0.5 + 0.4 * sin(animation-tick() / (Motion.wave * 2) * 360deg);
     }
 }
 
@@ -563,8 +560,9 @@ component Composer inherits VerticalLayout {
         if data.busy && ask.kind == "" && Motion.moves: Rectangle {
             border-radius: Theme.input;
             border-width: 2px;
-            border-color: @linear-gradient(mod(animation-tick(), Motion.wave * 2) / (Motion.wave * 2) * 360deg,
-                Theme.accent 0%, Theme.accent.with-alpha(0) 35%, Theme.green.with-alpha(0) 65%, Theme.green 100%);
+            border-color: Theme.accent;
+            // A whole sine, so it has no point where it starts again.
+            opacity: 0.55 + 0.45 * sin(animation-tick() / (Motion.wave * 2) * 360deg);
         }
         VerticalLayout {
             padding: Theme.base;
@@ -801,7 +799,7 @@ export component Main inherits Window {
         details-in = details-visible ? 1 : 0;
         welcome = fresh ? 1 : 0;
     }
-    animate nav-in, details-in { duration: Motion.slide; easing: ease-out; }
+    animate nav-in, details-in { duration: Motion.panel; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     property <bool> left-open: show-sessions && narrow;
     property <bool> right-open: show-sidebar && compact;
     property <bool> suggesting: suggestions.length > 0 && layer == 0;
@@ -810,7 +808,7 @@ export component Main inherits Window {
     changed suggesting => { suggestions-in = suggesting ? 1 : 0; }
     changed leader => { leader-in = leader != "" ? 1 : 0; }
     changed toast => { notice-in = toast != "" ? 1 : 0; }
-    animate left-in, right-in { duration: Motion.slide; easing: ease-out; }
+    animate left-in, right-in { duration: Motion.panel; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     animate suggestions-in, leader-in, dialog-in { duration: Motion.move; easing: ease-out; }
     animate notice-in { duration: Motion.fade; easing: ease-out; }
     property <int> layer: dialog != "" ? 2 : drawer ? 1 : 0;
@@ -832,9 +830,9 @@ export component Main inherits Window {
         HorizontalLayout {
             x: 0px;
             width: parent.width;
-            if root.nav-visible: Rectangle {
-                width: 272px; clip: true;
-                NavPanel { progress: root.nav-in; x: -40px * (1 - root.nav-in); opacity: 0.4 + 0.6 * root.nav-in; data: root.nav; }
+            if root.nav-visible || root.nav-in > 0.001: Rectangle {
+                width: 272px * root.nav-in; clip: true;
+                NavPanel { x: parent.width - self.width; data: root.nav; }
             }
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -953,9 +951,9 @@ export component Main inherits Window {
                     }
                 }
             }
-            if root.details-visible: Rectangle {
-                width: 324px; clip: true;
-                Aside { progress: root.details-in; x: 40px * (1 - root.details-in); opacity: 0.4 + 0.6 * root.details-in; data: root.sidebar; prompt: root.prompt; pulse: root.pulse; }
+            if root.details-visible || root.details-in > 0.001: Rectangle {
+                width: 324px * root.details-in; clip: true;
+                Aside { x: 0px; data: root.sidebar; prompt: root.prompt; pulse: root.pulse; }
             }
         }
 
@@ -992,8 +990,7 @@ export component Main inherits Window {
             }
         }
         if root.right-open || root.right-in > 0.01: Rectangle {
-            x: parent.width - self.width - 8px + 24px * (1 - root.right-in);
-            opacity: 0.65 + 0.35 * root.right-in;
+            x: parent.width - (self.width + 8px) * root.right-in + 16px * (1 - root.right-in);
             y: 50px;
             width: min(340px, parent.width - 32px);
             height: parent.height - 58px;
@@ -1004,7 +1001,7 @@ export component Main inherits Window {
             drop-shadow-blur: 14px;
             drop-shadow-color: Theme.shade;
             clip: true;
-            Aside { progress: root.right-in; x: 8px; width: parent.width - 12px; data: root.sidebar; prompt: root.prompt; pulse: root.pulse; narrow: true; }
+            Aside { x: 8px; width: parent.width - 12px; data: root.sidebar; prompt: root.prompt; pulse: root.pulse; narrow: true; }
         }
 
         if root.left-open || root.left-in > 0.01: Rectangle {
@@ -1014,8 +1011,7 @@ export component Main inherits Window {
             TouchArea { enabled: root.left-open; clicked => { Do.run("sessions-panel", ""); } }
         }
         if root.left-open || root.left-in > 0.01: Rectangle {
-            opacity: 0.65 + 0.35 * root.left-in;
-            x: -24px * (1 - root.left-in); y: 50px; width: min(300px, parent.width - 32px); height: parent.height - 58px;
+            x: -(self.width + 16px) * (1 - root.left-in); y: 50px; width: min(300px, parent.width - 32px); height: parent.height - 58px;
             background: Theme.bg;
             border-radius: Theme.panel;
             border-width: 1px;
@@ -1023,7 +1019,7 @@ export component Main inherits Window {
             drop-shadow-blur: 14px;
             drop-shadow-color: Theme.shade;
             clip: true;
-            NavPanel { progress: root.left-in; x: 8px; width: parent.width - 12px; data: root.nav; narrow: root.narrow; }
+            NavPanel { x: 8px; width: parent.width - 12px; data: root.nav; narrow: root.narrow; }
         }
         if root.suggesting: Card {
             x: composer.absolute-position.x;

@@ -209,7 +209,7 @@ component Line inherits Rectangle {
                     Glyph { name: "chev"; expanded: data.open; size: 12px; tint: Theme.mute; }
                 }
             }
-            if (data.note == "running" || data.tone == 1) && Motion.moves: Rectangle {
+            if data.note == "running" && Motion.moves: Rectangle {
                 border-radius: Theme.control;
                 clip: true;
                 Rectangle {
