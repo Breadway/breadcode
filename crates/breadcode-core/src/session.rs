@@ -13,6 +13,8 @@ pub struct Session {
     /// Prompts sent while working, not yet taken up.
     pub queued: Vec<(String, String)>,
     pub running: bool,
+    /// Turns that have ended well while being watched.
+    pub wins: u32,
     /// Messages from this one on have been undone.
     pub reverted: Option<String>,
     /// Why the last turn did not end well, or why it is being tried again.
@@ -171,6 +173,9 @@ impl Session {
             | "session.execution.failed"
             | "session.execution.interrupted" => {
                 self.running = false;
+                if kind.ends_with("succeeded") {
+                    self.wins += 1;
+                }
                 if kind.ends_with("failed") {
                     self.trouble = text(&data["error"]["message"]).into();
                 }

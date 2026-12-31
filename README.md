@@ -66,6 +66,9 @@ Breadcode follows Knead's live colours, type, spacing, corners and motion.
 Without Knead, `bread-theme` supplies the BOS dark surfaces, wallpaper accent
 and contrasting button text. Motion follows Knead's usual,
 calm, quick, bouncy or none setting. Instant mode also disables animations.
+While a reply runs, light circles the prompt,
+and a turn that succeeds ends in confetti. `reduced_motion = true` turns all of
+it off.
 
 Run `cargo test --locked` for the unit tests. After `cargo build --locked`, run
 `scripts/test-window.sh` for the native window test. It needs Linux user and

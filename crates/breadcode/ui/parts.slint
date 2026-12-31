@@ -115,6 +115,11 @@ export component Button inherits Rectangle {
     border-radius: Theme.control;
     background: primary ? Theme.accent : press.has-hover || on ? Theme.raise2 : fill ? Theme.raise : transparent;
     animate background { duration: Motion.fade; easing: ease-out; }
+    clip: true;
+    property <bool> rippling;
+    property <duration> since;
+    transform-scale: press.pressed ? 0.86 : 1;
+    animate transform-scale { duration: Motion.move; easing: Motion.settle; }
     HorizontalLayout {
         padding-left: root.primary && root.text != "" ? 16px : 8px;
         padding-right: root.primary && root.text != "" ? 16px : 8px;
@@ -143,6 +148,25 @@ export component Button inherits Rectangle {
             opacity: 0.9;
         }
     }
+    if root.rippling: Rectangle {
+        property <float> at: clamp((animation-tick() - root.since) / max(1ms, Motion.turn), 0, 1);
+        width: max(root.width, root.height) * 2.4 * self.at;
+        height: self.width;
+        border-radius: self.width / 2;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        opacity: 0.55 * (1 - self.at);
+        background: root.primary ? Theme.fg : Theme.accent;
+    }
+    Timer {
+        running: root.rippling;
+        interval: max(1ms, Motion.turn);
+        triggered => { root.rippling = false; }
+    }
+    changed down => {
+        if (self.down && Motion.moves) { self.since = animation-tick(); self.rippling = true; }
+    }
+    property <bool> down: press.pressed;
     press := Press {
         layer: root.layer;
         label: root.label;

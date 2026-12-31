@@ -75,7 +75,7 @@ fn table(mut rows: Vec<Vec<Cell>>) -> Table {
 }
 
 /// Bold text is drawn in `accent`, a colour such as `#71b6e0`.
-pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
+pub fn blocks(source: &str) -> Vec<Block> {
     let mut out = Vec::new();
     let (mut markup, mut plain) = (String::new(), String::new());
     let mut lists: Vec<Option<u64>> = Vec::new();
@@ -161,10 +161,7 @@ pub fn blocks(source: &str, accent: &str) -> Vec<Block> {
             Event::End(TagEnd::Item | TagEnd::Paragraph | TagEnd::BlockQuote(_)) => {
                 flush!();
             }
-            Event::Start(Tag::Strong) => {
-                markup.push_str(&format!("<font color=\"{accent}\">"));
-            }
-            Event::End(TagEnd::Strong) => markup.push_str("</font>"),
+            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => markup.push_str("**"),
             Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => {
                 markup.push('*');
             }
@@ -244,10 +241,7 @@ mod tests {
 
     #[test]
     fn punctuation_survives_inline_round_trip() {
-        let all = blocks(
-            "[x](https://example.org/Foo_(bar)) `` ` `` ~~gone~~",
-            "#000000",
-        );
+        let all = blocks("[x](https://example.org/Foo_(bar)) `` ` `` ~~gone~~");
         let Block::Text { markup, plain, .. } = &all[0] else {
             panic!()
         };
@@ -259,13 +253,12 @@ mod tests {
     fn blocks_are_taken_apart() {
         let all = blocks(
             "## Title\n\nOne **two** `x`.\n\n1. a\n2. b\n\n```sh\nls\n```\n\n| a | bb |\n|---|---|\n| **ccc** | [d](https://e.f) |\n",
-            "#123456",
         );
         assert_eq!(all[0], Block::Heading("Title".into()));
         let Block::Text { markup, plain, .. } = &all[1] else {
             panic!()
         };
-        assert_eq!(markup, "One <font color=\"#123456\">two</font> `x`\\.");
+        assert_eq!(markup, "One **two** `x`\\.");
         assert_eq!(plain, "One two x.");
         let Block::Text { mark, indent, .. } = &all[3] else {
             panic!()
@@ -276,25 +269,19 @@ mod tests {
             panic!()
         };
         assert_eq!(table.widths, [4, 4]);
-        assert_eq!(
-            table.rows[1][0].markup,
-            "<font color=\"#123456\">ccc</font>"
-        );
+        assert_eq!(table.rows[1][0].markup, "**ccc**");
         assert_eq!(table.rows[1][1].markup, "[d](https://e.f)");
         assert_eq!(table.rows[1][1].plain, "d");
     }
 
     #[test]
     fn links_keep_their_address_and_an_unfinished_reply_shows() {
-        let all = blocks("see [here](https://a.b/c) now", "#000000");
+        let all = blocks("see [here](https://a.b/c) now");
         let Block::Text { markup, plain, .. } = &all[0] else {
             panic!()
         };
         assert_eq!(markup, "see [here](https://a.b/c) now");
         assert_eq!(plain, "see here now");
-        assert_eq!(
-            blocks("```\nhalf", "#000000"),
-            vec![Block::Code("half".into())]
-        );
+        assert_eq!(blocks("```\nhalf"), vec![Block::Code("half".into())]);
     }
 }

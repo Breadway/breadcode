@@ -26,7 +26,7 @@ use slint::{
 };
 
 use crate::{
-    Active, Ask, Item, Limit, Main, NavRow, Prompt, Server, Sidebar, Tab, Theme, Todo, UiRow,
+    Active, Ask, Item, Limit, Main, NavRow, Prompt, Server, Sidebar, Tab, Todo, UiRow,
     config::Config, integrations,
 };
 
@@ -199,6 +199,7 @@ pub struct App {
     zoom: Option<String>,
     toast_timer: slint::Timer,
     redraw_timer: slint::Timer,
+    settle_timer: slint::Timer,
     limits_timer: slint::Timer,
     tick_timer: slint::Timer,
 }
@@ -310,6 +311,14 @@ fn item(
         text: text.into(),
         note: note.into(),
         ..Item::default()
+    }
+}
+
+/// Drop a trailing reason code such as `(credential_quota)`.
+fn plain_status(status: &str) -> &str {
+    match status.rsplit_once(" (") {
+        Some((said, code)) if code.ends_with(')') && code.contains('_') => said,
+        _ => status,
     }
 }
 
@@ -495,6 +504,7 @@ impl App {
             zoom: None,
             toast_timer: slint::Timer::default(),
             redraw_timer: slint::Timer::default(),
+            settle_timer: slint::Timer::default(),
             limits_timer: slint::Timer::default(),
             tick_timer: slint::Timer::default(),
         };
@@ -830,7 +840,7 @@ impl App {
                             if status == "available" {
                                 String::new()
                             } else {
-                                status.to_owned()
+                                plain_status(status).to_owned()
                             },
                             text(&w["label"]).to_owned(),
                             w["resetAt"].as_u64(),
@@ -1447,11 +1457,9 @@ impl App {
                     if !app.dirty {
                         return;
                     }
-                    if app.streaming_only
-                        && let Some(ui) = app.ui.upgrade()
-                    {
+                    if app.streaming_only && app.ui.upgrade().is_some() {
                         app.dirty = false;
-                        app.draw_rows(&ui, true);
+                        app.draw_rows(true);
                         app.record();
                     } else {
                         app.draw();
@@ -1584,14 +1592,7 @@ impl App {
             )
     }
 
-    fn draw_rows(&mut self, ui: &Main, incremental: bool) {
-        let accent = ui.global::<Theme>().get_accent();
-        let accent = format!(
-            "#{:02x}{:02x}{:02x}",
-            accent.red(),
-            accent.green(),
-            accent.blue()
-        );
+    fn draw_rows(&mut self, incremental: bool) {
         let open = self.here.as_ref().and_then(|id| self.open.get(id));
         // Keep the immutable prefix in both Rust and Slint during token delivery.
         let (start, offset) =
@@ -1618,7 +1619,6 @@ impl App {
             }
             let show = Show {
                 open: &self.unfolded,
-                accent: &accent,
                 detail: self.detail,
             };
             rows.extend(view::rows_from(&open.session, start, &show, &|m| {
@@ -1645,6 +1645,10 @@ impl App {
                 }
             }
         }
+        // What was not there a moment ago moves into place. A session being
+        // opened, or earlier messages being loaded, is not news.
+        let shown_before = self.model_rows.row_count();
+        let mut arrived = false;
         // Only what changed is replaced, so that the view stays where it is.
         for (index, row) in rows.iter().enumerate() {
             let n = offset + index;
@@ -1661,7 +1665,16 @@ impl App {
             } else {
                 slint::Image::default()
             };
+            let fresh = shown_before > 0
+                && offset + rows.len() <= shown_before + 4
+                && n >= shown_before
+                && !self
+                    .rows
+                    .iter()
+                    .any(|old| old.key == row.key && old.kind == row.kind);
+            arrived |= fresh;
             let shown = UiRow {
+                fresh,
                 kind: row.kind.into(),
                 key: row.key.as_str().into(),
                 text: row.text.as_str().into(),
@@ -1694,6 +1707,25 @@ impl App {
         }
         self.rows.truncate(offset);
         self.rows.extend(rows);
+        if arrived {
+            // Scrolling back makes a row anew, which must not move it again.
+            self.settle_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(600),
+                || with(App::settle_rows),
+            );
+        }
+    }
+
+    fn settle_rows(&mut self) {
+        for n in 0..self.model_rows.row_count() {
+            if let Some(mut row) = self.model_rows.row_data(n)
+                && row.fresh
+            {
+                row.fresh = false;
+                self.model_rows.set_row_data(n, row);
+            }
+        }
     }
 
     fn state_of(&self, id: &str) -> i32 {
@@ -2124,6 +2156,7 @@ impl App {
                 .map_or(provider, String::as_str)
                 .into(),
             guard: guard.into(),
+            wins: open.map_or(0, |o| o.session.wins as i32),
             busy: self
                 .here
                 .as_ref()
@@ -2282,7 +2315,7 @@ impl App {
         ui.set_session_id(self.here.as_deref().unwrap_or_default().into());
         ui.set_nav(model_of(self.nav_rows()));
         ui.set_show_sessions(self.sessions_open);
-        self.draw_rows(&ui, false);
+        self.draw_rows(false);
         let fresh = self.here.as_ref().is_none_or(|id| {
             self.open
                 .get(id)
@@ -2379,7 +2412,7 @@ impl App {
             "aside_answer": self.aside_answer,
             "attached_names": ui.get_prompt().attached.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
             "config_picker": self.config.breadbin.picker,
-            "font": ui.global::<Theme>().get_font().to_string(),
+            "font": ui.global::<crate::Theme>().get_font().to_string(),
         });
         let _ = std::fs::write(path, state.to_string());
     }

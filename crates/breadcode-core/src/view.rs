@@ -137,7 +137,6 @@ pub fn images(part: &Value) -> Vec<(String, String)> {
 pub struct Show<'a> {
     /// Keys of what has been opened, or closed where `detail` opens it.
     pub open: &'a HashSet<String>,
-    pub accent: &'a str,
     /// 0 folds steps together, 1 shows each, 2 also opens them.
     pub detail: u8,
 }
@@ -336,8 +335,8 @@ fn group(rows: &mut Vec<Row>, parts: &[(&Value, String)], show: &Show) {
     }
 }
 
-fn reply(rows: &mut Vec<Row>, source: &str, key: &str, show: &Show) {
-    for block in markdown::blocks(source, show.accent) {
+fn reply(rows: &mut Vec<Row>, source: &str, key: &str) {
+    for block in markdown::blocks(source) {
         rows.push(match block {
             Block::Text {
                 markup,
@@ -541,7 +540,7 @@ pub fn rows_from(
                     match text(&part["type"]) {
                         "text" if !text(&part["text"]).trim().is_empty() => {
                             group(&mut rows, &std::mem::take(&mut pending), show);
-                            reply(&mut rows, text(&part["text"]), &key, show);
+                            reply(&mut rows, text(&part["text"]), &key);
                         }
                         "tool" => pending.push((part, key)),
                         "reasoning" if !text(&part["text"]).trim().is_empty() => {
@@ -772,7 +771,6 @@ mod tests {
             &session(),
             &Show {
                 open: &open,
-                accent: "#000000",
                 detail: 0,
             },
             &|_| "Model".into(),
@@ -791,7 +789,6 @@ mod tests {
         s.running = true;
         let show = Show {
             open: &Default::default(),
-            accent: "#000000",
             detail: 0,
         };
         let mut incremental = drawn(&[]);
@@ -823,7 +820,6 @@ mod tests {
         let closed = ["a:1".to_string()].into_iter().collect();
         let show = Show {
             open: &closed,
-            accent: "#000000",
             detail: 2,
         };
         let all = rows(&session(), &show, &|_| "Model".into());

@@ -17,6 +17,7 @@ export struct UiRow {
     cells: [[styled-text]],
     widths: [int],
     total: int,
+    fresh: bool,
 }
 
 export global Do {
@@ -31,7 +32,21 @@ component Line inherits Rectangle {
     in property <UiRow> data;
     height: inside.preferred-height;
 
+    // Held at the start for one reading, so that there is somewhere to move from.
+    property <bool> held;
+    property <float> come: held ? 0 : 1;
+    animate come { duration: held ? 0ms : Motion.enter; easing: Motion.settle; }
+    init => {
+        if (root.data.fresh) {
+            self.held = true;
+            if (self.come < 2) { self.held = false; }
+        }
+    }
+
     inside := VerticalLayout {
+        x: (root.data.kind == "prompt" ? 1 : -1) * 48px * (1 - root.come);
+        y: 28px * (1 - root.come);
+        opacity: clamp(root.come, 0, 1);
         if data.kind == "prompt": VerticalLayout {
             padding-top: Theme.section;
             padding-bottom: Theme.base;
@@ -194,6 +209,15 @@ component Line inherits Rectangle {
                     Glyph { name: "chev"; expanded: data.open; size: 12px; tint: Theme.mute; }
                 }
             }
+            if (data.note == "running" || data.tone == 1) && Motion.moves: Rectangle {
+                border-radius: Theme.control;
+                clip: true;
+                Rectangle {
+                    width: parent.width * 0.3;
+                    x: mod(animation-tick(), Motion.wave * 2) / (Motion.wave * 2) * (parent.width + self.width) - self.width;
+                    background: @linear-gradient(90deg, Theme.accent.with-alpha(0) 0%, Theme.accent.with-alpha(0.22) 50%, Theme.accent.with-alpha(0) 100%);
+                }
+            }
             hover := Press {
                 label: data.title + " " + data.text;
                 clicked => { Do.run("toggle", data.key); }
@@ -346,8 +370,7 @@ export component Transcript inherits Rectangle {
     }
 
     list := ListView {
-        x: (parent.width - self.width) / 2;
-        width: min(parent.width - 16px, 960px);
+        width: parent.width;
         // Read the scroll range directly from the list in these handlers:
         // a cached copy can still hold the previous height while
         // content-height is changing.
@@ -386,10 +409,21 @@ export component Transcript inherits Rectangle {
             root.moving = true;
             root.wait-to-settle();
         }
-        for row in root.rows: Line {
+        for row in root.rows: Rectangle {
             width: list.visible-width;
-            data: row;
+            height: line.height;
+            line := Line {
+                x: (parent.width - self.width) / 2;
+                width: min(parent.width - 16px, 960px);
+                data: row;
+            }
         }
+    }
+
+    Rectangle {
+        y: 0px; height: 20px; width: parent.width - 16px; x: 0px;
+        visible: list.content-y < -1px;
+        background: @linear-gradient(180deg, Theme.bg, Theme.bg.with-alpha(0));
     }
 
     property <bool> show-jump: !stick && !at-end;
