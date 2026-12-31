@@ -1,4 +1,4 @@
-//! Colours: Knead's when it is there, or the wallpaper's.
+//! Knead owns the live theme. Bread's native palette is the standalone fallback.
 
 use std::{
     env,
@@ -13,7 +13,10 @@ use slint::{Color, ComponentHandle};
 use crate::{Main, Theme};
 
 fn colour(value: &Value) -> Option<Color> {
-    let text = value.as_str()?;
+    parse_colour(value.as_str()?)
+}
+
+fn parse_colour(text: &str) -> Option<Color> {
     if let Some(hex) = text.strip_prefix("rgba(").and_then(|t| t.strip_suffix(')')) {
         let [r, g, b, a] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
         return Some(Color::from_argb_u8(a, r, g, b));
@@ -23,58 +26,76 @@ fn colour(value: &Value) -> Option<Color> {
     Some(Color::from_rgb_u8(r, g, b))
 }
 
-fn is_light(c: Color) -> bool {
-    0.3 * f32::from(c.red()) + 0.59 * f32::from(c.green()) + 0.11 * f32::from(c.blue()) > 115.0
+fn accent(theme: &Theme<'_>, value: Color) {
+    let hex = format!(
+        "#{:02x}{:02x}{:02x}",
+        value.red(),
+        value.green(),
+        value.blue()
+    );
+    theme.set_accent(value);
+    if let Some(ink) = parse_colour(bread_theme::ink_on(&hex)) {
+        theme.set_on(ink);
+    }
 }
 
 /// Use what Knead says about itself.
 pub fn from_knead(window: &Main, all: &Value, use_font: bool) {
     let theme = window.global::<Theme>();
     macro_rules! take {
-        ($($name:literal $set:ident,)*) => {
-            $(if let Some(value) = colour(&all[$name]) { theme.$set(value); })*
+        ($read:expr; $($name:literal $set:ident,)*) => {
+            $(if let Some(value) = $read(&all[$name]) { theme.$set(value); })*
         };
     }
-    take! {
-        "panel_colour" set_bg, "text_colour" set_fg, "active_border" set_accent,
-        "on_accent" set_on, "raise" set_raise, "raise2" set_raise2, "mute" set_mute,
-        "red" set_red, "amber" set_amber, "shade" set_shade, "line_rest" set_line_rest,
+    if let Some(value) = colour(&all["active_border"]) {
+        accent(&theme, value);
     }
-    if let Some(bg) = colour(&all["panel_colour"]) {
-        theme.set_day(is_light(bg));
+    take! { colour;
+        "panel_colour" set_bg, "text_colour" set_fg, "on_accent" set_on,
+        "raise" set_raise, "raise2" set_raise2, "mute" set_mute,
+        "red" set_red, "amber" set_amber, "green" set_green,
+        "shade" set_shade, "line_rest" set_line_rest,
     }
+    take! { |v: &Value| v.as_f64().filter(|n| *n >= 0.0).map(|n| n as f32);
+        "text_body" set_body, "text_body" set_reading, "text_label" set_label,
+        "text_heading" set_heading, "text_note" set_note,
+        "radius_control" set_control, "radius_control" set_input,
+        "radius_card" set_card, "radius_panel" set_panel, "radius_row" set_row,
+        "space_base" set_base, "space_tight" set_tight, "space_wider" set_wider,
+        "space_section" set_section, "size_button" set_button,
+        "size_button_small" set_small_button,
+    }
+    let motion = all["motion"].as_str().unwrap_or("usual");
+    theme.set_pace(match motion {
+        _ if all["spring"]["instant"] == true => 0.0,
+        "none" => 0.0,
+        "calm" => 1.6,
+        "quick" => 0.6,
+        _ => 1.0,
+    });
+    theme.set_bouncy(motion == "bouncy");
     if use_font && let Some(font) = all["font"].as_str() {
         theme.set_font(font.into());
     }
 }
 
 pub fn from_wallpaper(window: &Main) {
-    let absolute = |name| {
-        env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let Some(cache) = absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))
-    else {
-        return;
-    };
-    let text = std::fs::read(cache.join("bread/palette.json")).ok();
-    let Some(all) = text.and_then(|t| serde_json::from_slice::<Value>(&t).ok()) else {
-        return;
-    };
+    let palette = bread_theme::load_palette();
     let theme = window.global::<Theme>();
-    if let (Some(bg), Some(fg)) = (
-        colour(&all["special"]["background"]),
-        colour(&all["special"]["foreground"]),
-    ) {
+    if let Some(bg) = parse_colour(&palette.background) {
         theme.set_bg(bg);
-        theme.set_fg(fg);
-        theme.set_day(is_light(bg));
     }
-    if let Some(accent) = colour(&all["colors"]["color4"]) {
-        theme.set_accent(accent);
-        let ink = if is_light(accent) { 0x10 } else { 0xff };
-        theme.set_on(Color::from_rgb_u8(ink, ink, ink));
+    if let Some(fg) = parse_colour(&palette.foreground) {
+        theme.set_fg(fg);
+    }
+    if let Some(surface) = parse_colour(&palette.color0) {
+        theme.set_raise(surface);
+    }
+    if let Some(overlay) = parse_colour(&palette.color7) {
+        theme.set_overlay(overlay);
+    }
+    if let Some(value) = parse_colour(&palette.color4) {
+        accent(&theme, value);
     }
 }
 

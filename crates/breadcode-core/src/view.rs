@@ -27,6 +27,8 @@ pub struct Row {
     pub open: bool,
     pub indent: u8,
     pub table: Table,
+    /// A prompt, taken apart the way a reply is.
+    pub parts: Vec<Row>,
 }
 
 fn text(value: &Value) -> &str {
@@ -137,7 +139,6 @@ pub fn images(part: &Value) -> Vec<(String, String)> {
 pub struct Show<'a> {
     /// Keys of what has been opened, or closed where `detail` opens it.
     pub open: &'a HashSet<String>,
-    pub accent: &'a str,
     /// 0 folds steps together, 1 shows each, 2 also opens them.
     pub detail: u8,
 }
@@ -336,8 +337,24 @@ fn group(rows: &mut Vec<Row>, parts: &[(&Value, String)], show: &Show) {
     }
 }
 
-fn reply(rows: &mut Vec<Row>, source: &str, key: &str, show: &Show) {
-    for block in markdown::blocks(source, show.accent) {
+/// What someone typed, as Markdown, or as it stands if that shows nothing.
+fn prompt_parts(source: &str, key: &str) -> Vec<Row> {
+    let mut parts = markdown_rows(source, key, true);
+    if parts.is_empty() && !source.trim().is_empty() {
+        parts.push(Row {
+            kind: "code",
+            key: key.into(),
+            text: source.to_owned(),
+            ..Row::default()
+        });
+    }
+    parts
+}
+
+/// Markdown as rows, for replies, prompts and side answers alike.
+pub fn markdown_rows(source: &str, key: &str, breaks: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for block in markdown::blocks(source, breaks) {
         rows.push(match block {
             Block::Text {
                 markup,
@@ -382,6 +399,7 @@ fn reply(rows: &mut Vec<Row>, source: &str, key: &str, show: &Show) {
             },
         });
     }
+    rows
 }
 
 fn ended(rows: &mut Vec<Row>, message: &Value, key: String, show: &Show) {
@@ -516,6 +534,7 @@ pub fn rows_from(
                     kind: "prompt",
                     key: id.into(),
                     text: bounded(text(&message["text"])),
+                    parts: prompt_parts(&bounded(text(&message["text"])), id),
                     note: other.join(", "),
                     ..Row::default()
                 });
@@ -541,7 +560,7 @@ pub fn rows_from(
                     match text(&part["type"]) {
                         "text" if !text(&part["text"]).trim().is_empty() => {
                             group(&mut rows, &std::mem::take(&mut pending), show);
-                            reply(&mut rows, text(&part["text"]), &key, show);
+                            rows.extend(markdown_rows(text(&part["text"]), &key, false));
                         }
                         "tool" => pending.push((part, key)),
                         "reasoning" if !text(&part["text"]).trim().is_empty() => {
@@ -772,7 +791,6 @@ mod tests {
             &session(),
             &Show {
                 open: &open,
-                accent: "#000000",
                 detail: 0,
             },
             &|_| "Model".into(),
@@ -791,7 +809,6 @@ mod tests {
         s.running = true;
         let show = Show {
             open: &Default::default(),
-            accent: "#000000",
             detail: 0,
         };
         let mut incremental = drawn(&[]);
@@ -823,7 +840,6 @@ mod tests {
         let closed = ["a:1".to_string()].into_iter().collect();
         let show = Show {
             open: &closed,
-            accent: "#000000",
             detail: 2,
         };
         let all = rows(&session(), &show, &|_| "Model".into());

@@ -1,26 +1,56 @@
-// Knead's names and values. Knead or the wallpaper replaces the colours.
+// Native equivalents of BREAD_DESIGN_SYSTEM.md, populated by bread-theme.
 export global Theme {
-    in-out property <color> bg: #0b1214;
-    in-out property <color> fg: #e9f0f2;
-    in-out property <color> accent: #71b6e0;
-    in-out property <color> on: #06161f;
-    in-out property <color> raise: bg.mix(accent, 93%);
-    in-out property <color> raise2: bg.mix(accent, 84%);
-    in-out property <color> mute: fg.mix(bg, day ? 74% : 60%);
-    in-out property <bool> day: false;
-    in-out property <color> red: day ? #b3261e : #ff8674;
-    in-out property <color> amber: day ? #7a4e00 : #f0c36a;
-    in-out property <color> green: day ? #1f6b35 : #8fd694;
+    in-out property <color> bg: #0c0c0c;
+    in-out property <color> fg: #e8e8e8;
+    in-out property <color> accent: #eab672;
+    in-out property <color> on: #11111b;
+    in-out property <color> raise: #1a1a1a;
+    in-out property <color> overlay: #d8d8d8;
+    in-out property <color> raise2: raise.mix(accent, 88%);
+    in-out property <color> mute: overlay.mix(bg, 76%);
+    in-out property <color> red: #ff8674;
+    in-out property <color> amber: #f0c36a;
+    in-out property <color> green: #8fd694;
     in-out property <color> shade: #00000073;
     in-out property <color> line-rest: accent.with-alpha(28%);
     in-out property <string> font: "Varela Round";
     in-out property <string> mono: "JetBrainsMono Nerd Font";
     in-out property <length> note: 12px;
-    in-out property <length> label: 12.5px;
-    in-out property <length> body: 13.5px;
-    in-out property <length> reading: 15px;
+    in-out property <length> label: 14px;
+    in-out property <length> body: 14px;
+    in-out property <length> reading: 14px;
     in-out property <length> heading: 17px;
-    in-out property <length> control: 10px;
-    in-out property <length> card: 14px;
-    in-out property <length> panel: 20px;
+    in-out property <length> control: 8px;
+    in-out property <length> input: 6px;
+    in-out property <length> card: 8px;
+    in-out property <length> panel: 8px;
+    in-out property <length> row: 8px;
+    in-out property <length> tight: 4px;
+    in-out property <length> base: 8px;
+    in-out property <length> wider: 12px;
+    in-out property <length> section: 16px;
+    in-out property <length> button: 36px;
+    in-out property <length> small-button: 28px;
+    in property <bool> reduced-motion;
+    in property <float> pace: 1;
+    in property <bool> bouncy;
+}
+
+// Same timing vocabulary as Breadbin. Layout and hit testing stay immediate.
+export global Motion {
+    property <float> pace: Theme.reduced-motion ? 0 : Theme.pace;
+    out property <bool> moves: pace > 0;
+    out property <duration> fade: 120ms * pace;
+    out property <duration> move: 200ms * pace;
+    out property <duration> slide: 260ms * pace;
+    out property <duration> enter: 320ms * pace;
+    out property <duration> panel: 360ms * pace;
+    out property <duration> lap: 3200ms * max(0.1, pace);
+    out property <duration> turn: 450ms * pace;
+    out property <duration> wave: 1100ms * max(0.1, pace);
+    // Lets the nth of a group follow the one before it.
+    public pure function stagger(progress: float, n: int) -> float {
+        return clamp((progress - min(n, 8) * 0.07) / 0.44, 0, 1);
+    }
+    out property <easing> settle: Theme.bouncy ? ease-out-back : cubic-bezier(0.22, 1, 0.36, 1);
 }

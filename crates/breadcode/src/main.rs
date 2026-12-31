@@ -81,6 +81,7 @@ fn run(folder: Option<PathBuf>, session: Option<String>) -> Result<(), String> {
     look::from_wallpaper(&ui);
     {
         let theme = ui.global::<Theme>();
+        theme.set_reduced_motion(config.appearance.reduced_motion);
         if !config.appearance.font.is_empty() {
             theme.set_font(config.appearance.font.as_str().into());
         }

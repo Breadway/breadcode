@@ -37,6 +37,7 @@ pub struct Appearance {
     /// A font family; empty keeps Knead's.
     pub font: String,
     pub mono: String,
+    pub reduced_motion: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]

@@ -1,6 +1,9 @@
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 
 export component Glyph inherits Rectangle {
+    in property <bool> expanded;
+    transform-rotation: expanded ? 90deg : 0deg;
+    animate transform-rotation { duration: Motion.move; easing: Motion.settle; }
     in property <string> name;
     in property <color> tint: Theme.fg;
     in property <length> size: 16px;
@@ -22,8 +25,8 @@ export component Glyph inherits Rectangle {
             : name == "bolt" ? "M13 2L4 14h7l-1 8 9-12h-7z"
             : name == "folder" ? "M3 6h6l2 2.5h10V19H3z"
             : name == "plus" ? "M12 5v14M5 12h14"
-            : name == "panel" ? "M4 5h16v14H4zM15 5v14"
-            : name == "panel-left" ? "M4 5h16v14H4zM9 5v14"
+            : name == "panel" ? "M3 4h18v16H3zM14 4v16M17 8h1M17 12h1M17 16h1"
+            : name == "panel-left" ? "M3 4h18v16H3zM10 4v16M6 8h1M6 12h1M6 16h1"
             : name == "diff" ? "M12 4v10M7 9h10M7 19h10"
             : name == "up" ? "M12 19V5M6 11l6-6 6 6"
             : name == "down" ? "M12 5v14M6 13l6 6 6-6"
@@ -61,16 +64,41 @@ export component Mono inherits Text {
     wrap: word-wrap;
 }
 
-// Anything that is pressed.
+// Only the top layer participates in keyboard traversal.
+export global Navigation {
+    in-out property <int> layer;
+}
+
 export component Press inherits TouchArea {
+    in property <int> layer;
+    out property <bool> focused: target.has-focus;
     in property <string> label;
     mouse-cursor: pointer;
     accessible-role: button;
     accessible-label: label;
-    accessible-action-default => { self.clicked(); }
+    accessible-action-default => { if target.enabled { self.clicked(); } }
+    target := FocusScope {
+        enabled: root.enabled && root.layer == Navigation.layer;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if self.enabled && (event.text == Key.Return || event.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    if target.has-focus: Rectangle {
+        border-radius: Theme.control;
+        border-color: Theme.accent;
+        border-width: 2px;
+    }
 }
 
 export component Button inherits Rectangle {
+    in property <bool> ready;
+    in property <int> layer;
+    out property <bool> highlighted: press.has-hover || press.focused;
     in property <string> text;
     in property <string> icon;
     in property <string> label: text;
@@ -81,22 +109,35 @@ export component Button inherits Rectangle {
     in property <bool> small;
     in property <color> ink: primary ? Theme.on : on ? Theme.accent : Theme.fg;
     callback clicked;
-    height: small ? 28px : 34px;
+    height: small ? Theme.small-button : Theme.button;
     min-width: self.height;
     horizontal-stretch: 0;
     border-radius: Theme.control;
     background: primary ? Theme.accent : press.has-hover || on ? Theme.raise2 : fill ? Theme.raise : transparent;
-    animate background { duration: 150ms; easing: ease-out; }
+    animate background { duration: Motion.fade; easing: ease-out; }
+    clip: true;
+    property <bool> rippling;
+    property <duration> since;
+    transform-scale: press.pressed ? 0.86 : 1;
+    animate transform-scale { duration: Motion.move; easing: Motion.settle; }
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 7px;
+        padding-left: root.primary && root.text != "" ? 16px : 8px;
+        padding-right: root.primary && root.text != "" ? 16px : 8px;
+        spacing: Theme.base;
         alignment: center;
         if root.icon != "": VerticalLayout {
             alignment: center;
-            Glyph { name: root.icon; tint: root.ink; }
+            Glyph {
+                name: root.icon; tint: root.ink;
+                transform-scale: press.pressed ? 0.82 : root.highlighted ? 1.16 : root.ready ? 1.1 : 1;
+                transform-rotation: root.icon == "up" && root.ready ? 45deg : 0deg;
+                animate transform-rotation { duration: Motion.slide; easing: Motion.settle; }
+                animate transform-scale { duration: Motion.move; easing: Motion.settle; }
+            }
         }
         if root.text != "": Words {
+            opacity: press.pressed ? 0.72 : 1;
+            animate opacity { duration: Motion.fade; }
             text: root.text;
             color: root.ink;
             overflow: elide;
@@ -104,10 +145,30 @@ export component Button inherits Rectangle {
         if root.key != "": Note {
             text: root.key;
             color: root.ink;
-            opacity: 0.7;
+            opacity: 0.9;
         }
     }
+    if root.rippling: Rectangle {
+        property <float> at: clamp((animation-tick() - root.since) / max(1ms, Motion.turn), 0, 1);
+        width: max(root.width, root.height) * 2.4 * self.at;
+        height: self.width;
+        border-radius: self.width / 2;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        opacity: 0.55 * (1 - self.at);
+        background: root.primary ? Theme.fg : Theme.accent;
+    }
+    Timer {
+        running: root.rippling;
+        interval: max(1ms, Motion.turn);
+        triggered => { root.rippling = false; }
+    }
+    changed down => {
+        if (self.down && Motion.moves) { self.since = animation-tick(); self.rippling = true; }
+    }
+    property <bool> down: press.pressed;
     press := Press {
+        layer: root.layer;
         label: root.label;
         clicked => { root.clicked(); }
     }
@@ -124,7 +185,7 @@ export component Meter inherits Rectangle {
         width: parent.width * clamp(root.part, 0, 1);
         border-radius: 2px;
         background: root.fill;
-        animate width { duration: 450ms; easing: ease-out; }
-        animate background { duration: 300ms; }
+        animate width { duration: Motion.turn; easing: ease-out; }
+        animate background { duration: Motion.turn; }
     }
 }

@@ -11,6 +11,7 @@ description = "A native frontend for OpenCode, built for Knead and Bread OS"
 # Tells breadd about a panic, for breadbug.
 bread-shared = { git = "https://git.breadway.dev/Breadway/bread", tag = "v0.8.0" }
 bread-utils = { git = "https://git.breadway.dev/Breadway/bread-ecosystem", tag = "v0.8.2", features = ["bread-client"] }
+bread-theme = { git = "https://git.breadway.dev/Breadway/bread-ecosystem", tag = "v0.8.2" }
 base64 = "0.22"
 breadcode-core = { path = "../breadcode-core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

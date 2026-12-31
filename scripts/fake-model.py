@@ -109,7 +109,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     time.sleep(0.05)
                 send({}, "stop")
             elif "side question" in said.lower():
-                text = "A side answer."
+                time.sleep(3)
+                text = "A side answer.\n\n## Status\n\n1. **Done:** the first step\n2. Next: `cargo test`\n\n```sh\nls -l\n```\n\n| step | state |\n|---|---|\n| one | **done** |"
                 for i in range(0, len(text), 5):
                     send({"content": text[i : i + 5]})
                     time.sleep(0.01)

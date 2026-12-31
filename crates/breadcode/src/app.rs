@@ -26,7 +26,7 @@ use slint::{
 };
 
 use crate::{
-    Active, Ask, Item, Limit, Main, NavRow, Prompt, Server, Sidebar, Tab, Theme, Todo, UiRow,
+    Active, Ask, Item, Limit, Main, NavRow, Part, Prompt, Server, Sidebar, Tab, Todo, UiRow,
     config::Config, integrations,
 };
 
@@ -44,6 +44,9 @@ const PAGE: usize = 200;
 #[derive(Default)]
 struct Open {
     session: Session,
+    inbox_request: Option<std::sync::Arc<()>>,
+    inbox_stale: bool,
+    history_request: Option<std::sync::Arc<()>>,
     /// Where the messages before these are.
     older: Option<String>,
     loaded: bool,
@@ -151,6 +154,7 @@ pub struct App {
     detail: u8,
     rows: Vec<Row>,
     model_rows: Rc<VecModel<UiRow>>,
+    accent: String,
     pictures: HashMap<String, slint::Image>,
     dialog: Dialog,
     attached: Vec<(String, String)>,
@@ -166,6 +170,7 @@ pub struct App {
     suggestions: Vec<Item>,
     suggestion: usize,
     chosen: Vec<String>,
+    choice_field: Option<(String, usize)>,
     escaped: Option<Instant>,
     #[cfg(debug_assertions)]
     positions: HashMap<String, (f32, f32)>,
@@ -173,12 +178,18 @@ pub struct App {
     sidebar: bool,
     sessions_open: bool,
     narrow: bool,
+    details_drawer: bool,
     collapsed: HashSet<String>,
     todos: HashMap<String, Vec<TodoItem>>,
     diff_text: String,
-    aside_question: String,
-    aside_answer: String,
-    btw_busy: bool,
+    /// Side questions already answered, by session.
+    asides: Asides,
+    /// The session, question and start of the one being answered.
+    aside_pending: Option<(String, String, Instant)>,
+    /// Which answer is shown; none is the one still being waited for.
+    aside_at: Option<usize>,
+    aside_failed: String,
+    aside_timer: slint::Timer,
     pending_forms: HashSet<String>,
     permission_details: HashMap<String, Option<String>>,
     waiting_epoch: u64,
@@ -194,6 +205,7 @@ pub struct App {
     zoom: Option<String>,
     toast_timer: slint::Timer,
     redraw_timer: slint::Timer,
+    settle_timer: slint::Timer,
     limits_timer: slint::Timer,
     tick_timer: slint::Timer,
 }
@@ -287,8 +299,60 @@ fn decode_picture(uri: &str) -> Option<image::RgbaImage> {
     )
 }
 
-fn rich(markup: &str, plain: &str) -> StyledText {
-    StyledText::from_markdown(markup).unwrap_or_else(|_| StyledText::from_plain_text(plain))
+fn rich(markup: &str, plain: &str, accent: &str) -> StyledText {
+    StyledText::from_markdown(&markup.replace(breadcode_core::markdown::BOLD, accent))
+        .unwrap_or_else(|_| StyledText::from_plain_text(plain))
+}
+
+fn ui_part(row: &Row, accent: &str) -> Part {
+    let widths: Vec<i32> = row.table.widths.iter().map(|&w| i32::from(w)).collect();
+    Part {
+        kind: row.kind.into(),
+        text: row.text.as_str().into(),
+        styled: if row.kind == "text" {
+            rich(&row.markup, &row.text, accent)
+        } else {
+            StyledText::default()
+        },
+        note: row.note.as_str().into(),
+        indent: row.indent.into(),
+        cells: model_of(
+            row.table
+                .rows
+                .iter()
+                .map(|r| {
+                    model_of(
+                        r.iter()
+                            .map(|c| rich(&c.markup, &c.plain, accent))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        ),
+        total: widths.iter().sum(),
+        widths: model_of(widths),
+    }
+}
+
+fn ui_row(row: &Row, accent: &str) -> UiRow {
+    let part = ui_part(row, accent);
+    UiRow {
+        kind: part.kind,
+        key: row.key.as_str().into(),
+        text: part.text,
+        styled: part.styled,
+        title: row.title.as_str().into(),
+        note: part.note,
+        icon: row.icon.into(),
+        tone: row.tone.into(),
+        open: row.open,
+        indent: part.indent,
+        cells: part.cells,
+        widths: part.widths,
+        total: part.total,
+        parts: model_of(row.parts.iter().map(|p| ui_part(p, accent)).collect()),
+        ..UiRow::default()
+    }
 }
 
 fn model_of<T: Clone + 'static>(list: Vec<T>) -> ModelRc<T> {
@@ -306,6 +370,37 @@ fn item(
         note: note.into(),
         ..Item::default()
     }
+}
+
+/// Drop a trailing reason code such as `(credential_quota)`.
+fn plain_status(status: &str) -> &str {
+    match status.rsplit_once(" (") {
+        Some((said, code)) if code.ends_with(')') && code.contains('_') => said,
+        _ => status,
+    }
+}
+
+// The first line is the file summary. Keep the original patch for copying.
+fn diff_lines(diff: &str) -> Vec<Item> {
+    let mut in_hunk = false;
+    diff.lines()
+        .enumerate()
+        .map(|(i, line)| {
+            let kind = if i == 0 {
+                "file"
+            } else if line.starts_with("@@") {
+                in_hunk = true;
+                "hunk"
+            } else if in_hunk && line.starts_with('+') {
+                "add"
+            } else if in_hunk && line.starts_with('-') {
+                "remove"
+            } else {
+                "context"
+            };
+            item(kind, line, "")
+        })
+        .collect()
 }
 
 fn now_ms() -> u64 {
@@ -424,6 +519,7 @@ impl App {
             detail,
             rows: Vec::new(),
             model_rows,
+            accent: String::new(),
             pictures: HashMap::new(),
             dialog: Dialog::default(),
             attached: Vec::new(),
@@ -437,6 +533,7 @@ impl App {
             suggestions: Vec::new(),
             suggestion: 0,
             chosen: Vec::new(),
+            choice_field: None,
             escaped: None,
             #[cfg(debug_assertions)]
             positions: HashMap::new(),
@@ -444,12 +541,15 @@ impl App {
             sidebar: true,
             sessions_open: true,
             narrow: false,
+            details_drawer: false,
             collapsed: HashSet::new(),
             todos,
             diff_text: String::new(),
-            aside_question: String::new(),
-            aside_answer: String::new(),
-            btw_busy: false,
+            asides: read_state(&asides_file()).unwrap_or_default(),
+            aside_pending: None,
+            aside_at: None,
+            aside_failed: String::new(),
+            aside_timer: slint::Timer::default(),
             pending_forms: HashSet::new(),
             permission_details: HashMap::new(),
             waiting_epoch: 0,
@@ -465,14 +565,16 @@ impl App {
             zoom: None,
             toast_timer: slint::Timer::default(),
             redraw_timer: slint::Timer::default(),
+            settle_timer: slint::Timer::default(),
             limits_timer: slint::Timer::default(),
             tick_timer: slint::Timer::default(),
         };
-        let narrow = ui.window().size().width < 1100;
+        let narrow = ui.get_narrow();
         let app = {
             let mut app = app;
             app.narrow = narrow;
-            app.sidebar = !narrow && app.config.window.details;
+            app.details_drawer = ui.get_compact();
+            app.sidebar = !app.details_drawer && app.config.window.details;
             app.sessions_open = !narrow && app.config.window.sidebar;
             app
         };
@@ -568,6 +670,7 @@ impl App {
         let ids: Vec<String> = self.open.keys().cloned().collect();
         for id in ids {
             self.load(&id);
+            self.restore_inbox(&id);
         }
     }
 
@@ -798,7 +901,7 @@ impl App {
                             if status == "available" {
                                 String::new()
                             } else {
-                                status.to_owned()
+                                plain_status(status).to_owned()
                             },
                             text(&w["label"]).to_owned(),
                             w["resetAt"].as_u64(),
@@ -903,6 +1006,45 @@ impl App {
         self.models
             .iter()
             .find(|m| m["id"] == model["id"] && m["providerID"] == model["providerID"])
+    }
+
+    fn restore_inbox(&mut self, id: &str) {
+        let Some(open) = self.open.get_mut(id) else {
+            return;
+        };
+        if open.inbox_request.is_some() {
+            open.inbox_stale = true;
+            return;
+        }
+        let ticket = std::sync::Arc::new(());
+        open.inbox_request = Some(ticket.clone());
+        let path = format!("/api/session/{id}/inbox");
+        let id = id.to_owned();
+        self.ask(
+            move |api| Ok(api.data(&path)),
+            move |app, result| {
+                let Some(open) = app.open.get_mut(&id) else {
+                    return;
+                };
+                if open
+                    .inbox_request
+                    .as_ref()
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &ticket))
+                {
+                    open.inbox_request = None;
+                    if std::mem::take(&mut open.inbox_stale) {
+                        return app.restore_inbox(&id);
+                    }
+                    let items = match result {
+                        Ok(items) => items,
+                        Err(e) => return app.say(&e.0),
+                    };
+                    open.session.restore_inbox(&items);
+                    app.draw_prompt();
+                    app.record();
+                }
+            },
+        );
     }
 
     fn load(&mut self, id: &str) {
@@ -1118,7 +1260,13 @@ impl App {
         let again = std::mem::take(&mut open.stale);
         let (info, mut page, children, guard) = match answer {
             Ok(found) => found,
-            Err(e) => return self.say(&e.0),
+            Err(e) => {
+                self.say(&e.0);
+                if again {
+                    self.load(id);
+                }
+                return;
+            }
         };
         let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
         messages.reverse();
@@ -1127,6 +1275,7 @@ impl App {
             .filter(|c| !c.is_empty())
             .map(str::to_owned);
         if !open.session.load_page(messages, next.is_some()) {
+            open.history_request = None;
             open.older = next;
         }
         open.session.reverted = info["revert"]["messageID"].as_str().map(str::to_owned);
@@ -1158,9 +1307,14 @@ impl App {
 
     fn earlier(&mut self) {
         let Some(id) = self.here.clone() else { return };
-        let Some(cursor) = self.open.get_mut(&id).and_then(|o| o.older.take()) else {
+        let Some(open) = self.open.get_mut(&id) else {
             return;
         };
+        let Some(cursor) = open.older.take() else {
+            return;
+        };
+        let ticket = std::sync::Arc::new(());
+        open.history_request = Some(ticket.clone());
         let asked = id.clone();
         self.ask(
             move |api| {
@@ -1174,6 +1328,14 @@ impl App {
                 let Some(open) = app.open.get_mut(&id) else {
                     return;
                 };
+                if !open
+                    .history_request
+                    .as_ref()
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &ticket))
+                {
+                    return;
+                }
+                open.history_request = None;
                 let mut page = match result {
                     Ok(page) if page["data"].is_array() => page,
                     other => {
@@ -1301,6 +1463,13 @@ impl App {
                 || with(App::load_shells),
             );
         }
+        // A live inbox event can overtake a reconnect snapshot. Request a fresh one.
+        if kind.starts_with("session.inbox.")
+            && let Some(id) = &about
+            && self.open.get(id).is_some_and(|o| o.inbox_request.is_some())
+        {
+            self.restore_inbox(id);
+        }
         let change = about
             .as_ref()
             .and_then(|id| self.open.get_mut(id))
@@ -1349,11 +1518,9 @@ impl App {
                     if !app.dirty {
                         return;
                     }
-                    if app.streaming_only
-                        && let Some(ui) = app.ui.upgrade()
-                    {
+                    if app.streaming_only && app.ui.upgrade().is_some() {
                         app.dirty = false;
-                        app.draw_rows(&ui, true);
+                        app.draw_rows(true);
                         app.record();
                     } else {
                         app.draw();
@@ -1486,14 +1653,15 @@ impl App {
             )
     }
 
-    fn draw_rows(&mut self, ui: &Main, incremental: bool) {
-        let accent = ui.global::<Theme>().get_accent();
-        let accent = format!(
-            "#{:02x}{:02x}{:02x}",
-            accent.red(),
-            accent.green(),
-            accent.blue()
-        );
+    fn draw_rows(&mut self, incremental: bool) {
+        if let Some(ui) = self.ui.upgrade() {
+            let c = ui.global::<crate::Theme>().get_accent();
+            let accent = format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue());
+            if accent != self.accent {
+                self.accent = accent;
+                self.rows.clear();
+            }
+        }
         let open = self.here.as_ref().and_then(|id| self.open.get(id));
         // Keep the immutable prefix in both Rust and Slint during token delivery.
         let (start, offset) =
@@ -1520,50 +1688,59 @@ impl App {
             }
             let show = Show {
                 open: &self.unfolded,
-                accent: &accent,
                 detail: self.detail,
             };
             rows.extend(view::rows_from(&open.session, start, &show, &|m| {
                 Self::name_of(&self.models, m)
             }));
+            // Identify the exact tool, even when several commands run in parallel.
+            if let Some(request) = self.asks.permission(&open.session.id) {
+                let source = &request["source"];
+                if let (Some(mid), Some(tid)) =
+                    (source["messageID"].as_str(), source["id"].as_str())
+                    && let Some(message) = open.session.messages.iter().find(|m| m["id"] == mid)
+                    && let Some(index) = message["content"]
+                        .as_array()
+                        .and_then(|parts| parts.iter().position(|p| p["id"] == tid))
+                {
+                    let key = format!("{mid}:{index}");
+                    for row in rows
+                        .iter_mut()
+                        .filter(|r| r.key == key && matches!(r.kind, "command" | "step"))
+                    {
+                        row.note = "Waiting for approval".into();
+                        row.tone = 1;
+                    }
+                }
+            }
         }
+        // What was not there a moment ago moves into place. A session being
+        // opened, or earlier messages being loaded, is not news.
+        let shown_before = self.model_rows.row_count();
+        let mut arrived = false;
         // Only what changed is replaced, so that the view stays where it is.
         for (index, row) in rows.iter().enumerate() {
             let n = offset + index;
             if self.rows.get(n) == Some(row) {
                 continue;
             }
-            let styled = if row.kind == "text" {
-                rich(&row.markup, &row.text)
-            } else {
-                StyledText::default()
-            };
             let picture = if row.kind == "image" {
                 self.pictures.get(&row.key).cloned().unwrap_or_default()
             } else {
                 slint::Image::default()
             };
+            let fresh = shown_before > 0
+                && offset + rows.len() <= shown_before + 4
+                && n >= shown_before
+                && !self
+                    .rows
+                    .iter()
+                    .any(|old| old.key == row.key && old.kind == row.kind);
+            arrived |= fresh;
             let shown = UiRow {
-                kind: row.kind.into(),
-                key: row.key.as_str().into(),
-                text: row.text.as_str().into(),
-                styled,
-                title: row.title.as_str().into(),
-                note: row.note.as_str().into(),
-                icon: row.icon.into(),
-                tone: row.tone.into(),
-                open: row.open,
-                indent: row.indent.into(),
+                fresh,
                 picture,
-                cells: model_of(
-                    row.table
-                        .rows
-                        .iter()
-                        .map(|r| model_of(r.iter().map(|c| rich(&c.markup, &c.plain)).collect()))
-                        .collect(),
-                ),
-                widths: model_of(row.table.widths.iter().map(|&w| i32::from(w)).collect()),
-                total: row.table.widths.iter().map(|&w| i32::from(w)).sum(),
+                ..ui_row(row, &self.accent)
             };
             if n < self.model_rows.row_count() {
                 self.model_rows.set_row_data(n, shown);
@@ -1576,6 +1753,25 @@ impl App {
         }
         self.rows.truncate(offset);
         self.rows.extend(rows);
+        if arrived {
+            // Scrolling back makes a row anew, which must not move it again.
+            self.settle_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(600),
+                || with(App::settle_rows),
+            );
+        }
+    }
+
+    fn settle_rows(&mut self) {
+        for n in 0..self.model_rows.row_count() {
+            if let Some(mut row) = self.model_rows.row_data(n)
+                && row.fresh
+            {
+                row.fresh = false;
+                self.model_rows.set_row_data(n, row);
+            }
+        }
     }
 
     fn state_of(&self, id: &str) -> i32 {
@@ -1618,15 +1814,19 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn save_todos(&mut self) {
+    fn edit_todos(&mut self, edit: impl FnOnce(&mut Vec<TodoItem>)) {
+        let Some(id) = self.here.clone() else {
+            return self.say("Start a session first");
+        };
         if self.todos_read_only {
             return self.say("Unable to save: repair todos.json first");
         }
-        if let Err(e) = serde_json::to_vec(&self.todos)
-            .map_err(std::io::Error::other)
-            .and_then(|data| save_state(&todos_file(), &data))
-        {
-            self.say(&format!("Could not save todos: {e}"));
+        match update_todos(&todos_file(), |todos| edit(todos.entry(id).or_default())) {
+            Ok(saved) => {
+                self.todos = saved;
+                self.draw();
+            }
+            Err(e) => self.say(&format!("Could not save todos: {e}")),
         }
     }
 
@@ -1699,23 +1899,19 @@ impl App {
     }
 
     fn add_todo(&mut self, text: &str) {
-        let Some(id) = self.here.clone() else {
-            return self.say("Start a session first");
-        };
         let text = text.trim();
         if text.is_empty() {
             return;
         }
-        let list = self.todos.entry(id).or_default();
-        let n = list.len() + 1;
-        let stamp = now_ms();
-        list.push(TodoItem {
-            id: format!("todo-{stamp}-{n}"),
-            text: text.to_owned(),
-            done: false,
+        self.edit_todos(|list| {
+            let n = list.len() + 1;
+            let stamp = now_ms();
+            list.push(TodoItem {
+                id: format!("todo-{stamp}-{n}"),
+                text: text.to_owned(),
+                done: false,
+            });
         });
-        self.save_todos();
-        self.draw();
     }
 
     /// `/btw`: one-shot answer from the session's context, not added to the
@@ -1728,11 +1924,21 @@ impl App {
         let Some(id) = self.here.clone() else {
             return self.say("Open a session first");
         };
-        if self.btw_busy {
-            return self.say("Already asking a side question");
+        if self.aside_pending.is_some() {
+            self.say("Still answering the last side question");
+            return self.open_aside();
         }
-        self.btw_busy = true;
-        self.say("Asking a side question...");
+        self.aside_failed.clear();
+        self.aside_pending = Some((id.clone(), question.clone(), Instant::now()));
+        self.show_aside(None);
+        self.aside_timer
+            .start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+                with(|app| {
+                    if let Some(ui) = app.ui.upgrade() {
+                        app.draw_aside_status(&ui);
+                    }
+                })
+            });
         let prompt = format!(
             "The user asked a side question about the conversation so far. Answer directly and concisely in markdown from what you already know.\n\n{question}"
         );
@@ -1745,28 +1951,162 @@ impl App {
                 )
             },
             move |app, made| {
-                app.btw_busy = false;
-                if app.here.as_ref() != Some(&origin) {
-                    return app.say("Side question finished in another session");
+                let answer = text(&made["data"]["text"]).trim().to_owned();
+                if answer.is_empty() {
+                    return app.aside_done(&origin, Err("The model gave no side answer".into()));
                 }
-                let answer = text(&made["data"]["text"]).to_owned();
-                if answer.trim().is_empty() {
-                    return app.say("The model gave no side answer");
-                }
-                app.aside_question = question;
-                app.aside_answer = answer;
-                app.dialog = Dialog {
-                    kind: "aside",
-                    title: "/btw".into(),
-                    ..Dialog::default()
-                };
-                app.show_dialog();
+                app.aside_done(&origin, Ok(Aside { question, answer }));
             },
             |app, e| {
-                app.btw_busy = false;
-                app.say(&e.0);
+                let origin = app
+                    .aside_pending
+                    .as_ref()
+                    .map(|p| p.0.clone())
+                    .unwrap_or_default();
+                app.aside_done(&origin, Err(e.0));
             },
         );
+    }
+
+    fn aside_done(&mut self, session: &str, result: Result<Aside, String>) {
+        let waiting = self.dialog.kind == "aside"
+            && self.aside_at.is_none()
+            && self.here.as_deref() == Some(session);
+        self.aside_pending = None;
+        self.aside_timer.stop();
+        match result {
+            Ok(aside) => {
+                let kept = update_state(&asides_file(), |all: &mut Asides| {
+                    let list = all.entry(session.to_owned()).or_default();
+                    list.push(aside.clone());
+                    let extra = list.len().saturating_sub(30);
+                    list.drain(..extra);
+                });
+                match kept {
+                    Ok(all) => self.asides = all,
+                    Err(e) => {
+                        self.say(&format!("Could not keep the side answer: {e}"));
+                        self.asides
+                            .entry(session.to_owned())
+                            .or_default()
+                            .push(aside);
+                    }
+                }
+                if waiting {
+                    let last = self.asides.get(session).map_or(0, Vec::len);
+                    self.show_aside(last.checked_sub(1));
+                } else {
+                    self.say("Side answer ready: type /btw to read it");
+                }
+            }
+            Err(e) => {
+                self.say(&e);
+                if waiting {
+                    self.aside_failed = e;
+                    self.show_aside(None);
+                }
+            }
+        }
+    }
+
+    fn show_aside(&mut self, at: Option<usize>) {
+        self.aside_at = at;
+        self.dialog = Dialog {
+            kind: "aside",
+            title: "/btw".into(),
+            ..Dialog::default()
+        };
+        self.show_dialog();
+    }
+
+    /// The one being answered, or the last one, or a place to ask the first.
+    fn open_aside(&mut self) {
+        let here = self.here.clone().unwrap_or_default();
+        if self.aside_pending.as_ref().is_some_and(|p| p.0 == here) {
+            return self.show_aside(None);
+        }
+        match self.asides.get(&here).map_or(0, Vec::len) {
+            0 => self.entry("Ask a side question", "", Entry::Aside),
+            n => {
+                self.aside_failed.clear();
+                self.show_aside(Some(n - 1));
+            }
+        }
+    }
+
+    fn step_aside(&mut self, newer: bool) {
+        let here = self.here.clone().unwrap_or_default();
+        let kept = self.asides.get(&here).map_or(0, Vec::len);
+        let pending = self.aside_pending.as_ref().is_some_and(|p| p.0 == here);
+        let at = self.aside_at.unwrap_or(kept);
+        let to = if newer { at + 1 } else { at.wrapping_sub(1) };
+        if to < kept {
+            self.show_aside(Some(to));
+        } else if to == kept && pending {
+            self.show_aside(None);
+        }
+    }
+
+    fn shown_aside(&self) -> Option<&Aside> {
+        self.asides.get(self.here.as_ref()?)?.get(self.aside_at?)
+    }
+
+    fn draw_aside(&self, ui: &Main) {
+        let (question, answer) = match self.shown_aside() {
+            Some(a) => (a.question.clone(), a.answer.clone()),
+            None => (
+                self.aside_pending
+                    .as_ref()
+                    .map(|p| p.1.clone())
+                    .unwrap_or_default(),
+                self.aside_failed.clone(),
+            ),
+        };
+        ui.set_aside_question(question.as_str().into());
+        ui.set_aside_asked(model_of(
+            view::markdown_rows(&question, "btw", true)
+                .iter()
+                .map(|r| ui_row(r, &self.accent))
+                .collect(),
+        ));
+        ui.set_aside_rows(model_of(
+            view::markdown_rows(&answer, "btw", false)
+                .iter()
+                .map(|r| ui_row(r, &self.accent))
+                .collect(),
+        ));
+        let here = self.here.clone().unwrap_or_default();
+        let kept = self.asides.get(&here).map_or(0, Vec::len);
+        let pending = self.aside_pending.as_ref().is_some_and(|p| p.0 == here);
+        let count = kept + usize::from(pending);
+        let at = self.aside_at.unwrap_or(kept);
+        ui.set_aside_older(at > 0 && count > 0);
+        ui.set_aside_newer(at + 1 < count);
+        ui.set_aside_position(if count > 1 {
+            format!("{} of {count}", (at + 1).min(count)).into()
+        } else {
+            SharedString::new()
+        });
+        self.draw_aside_status(ui);
+    }
+
+    fn draw_aside_status(&self, ui: &Main) {
+        let status = match &self.aside_pending {
+            Some((_, _, since)) if self.aside_at.is_none() => {
+                let model = Self::name_of(&self.models, &self.model_here());
+                let context = ui.get_sidebar().context.to_string();
+                let reading = match context.split_once(" of ") {
+                    Some((used, _)) if used != "0" => format!("{used} tokens of conversation"),
+                    _ => "the conversation".to_owned(),
+                };
+                format!(
+                    "{model} is reading {reading}\n{}s so far",
+                    since.elapsed().as_secs()
+                )
+            }
+            _ => String::new(),
+        };
+        ui.set_aside_status(status.into());
     }
 
     fn keep_last_reply(&mut self) {
@@ -1800,11 +2140,15 @@ impl App {
     }
 
     fn pick_attachments(&mut self) {
+        let here = self.here.clone();
         let folder = std::path::PathBuf::from(self.folder_here());
         self.say("Choosing files in Files");
         self.ask(
             move |_| Ok(integrations::pick_files(&folder, "Attach files")),
-            |app, picked| {
+            move |app, picked| {
+                if app.here != here {
+                    return app.say("Session changed; no files attached");
+                }
                 if let Some(paths) = picked
                     && !paths.is_empty()
                 {
@@ -2002,6 +2346,7 @@ impl App {
                 .map_or(provider, String::as_str)
                 .into(),
             guard: guard.into(),
+            wins: open.map_or(0, |o| o.session.wins as i32),
             busy: self
                 .here
                 .as_ref()
@@ -2019,6 +2364,15 @@ impl App {
 
     fn draw_asks(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        let field = self
+            .here
+            .as_ref()
+            .and_then(|id| self.asks.form(id))
+            .map(|form| (text(&form["id"]).to_owned(), self.chosen_field(form)));
+        if self.choice_field != field {
+            self.chosen.clear();
+            self.choice_field = field;
+        }
         let mut ask = Ask::default();
         if let Some(id) = &self.here {
             if let Some(p) = self.asks.permission(id) {
@@ -2148,9 +2502,10 @@ impl App {
             });
         }
         ui.set_tabs(model_of(tabs));
+        ui.set_session_id(self.here.as_deref().unwrap_or_default().into());
         ui.set_nav(model_of(self.nav_rows()));
         ui.set_show_sessions(self.sessions_open);
-        self.draw_rows(&ui, false);
+        self.draw_rows(false);
         let fresh = self.here.as_ref().is_none_or(|id| {
             self.open
                 .get(id)
@@ -2243,11 +2598,13 @@ impl App {
             "todos": ui.get_sidebar().todos.iter().map(|t| json!({"text": t.text.as_str(), "done": t.done})).collect::<Vec<_>>(),
             "files": ui.get_sidebar().files.iter().map(|f| json!({"path": f.id.as_str(), "text": f.text.as_str(), "note": f.note.as_str()})).collect::<Vec<_>>(),
             "diff_text": self.diff_text,
-            "aside_question": self.aside_question,
-            "aside_answer": self.aside_answer,
+            "aside_question": ui.get_aside_question().as_str(),
+            "aside_status": ui.get_aside_status().as_str(),
+            "aside_position": ui.get_aside_position().as_str(),
+            "aside_answer": self.shown_aside().map_or("", |a| a.answer.as_str()),
             "attached_names": ui.get_prompt().attached.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
             "config_picker": self.config.breadbin.picker,
-            "font": ui.global::<Theme>().get_font().to_string(),
+            "font": ui.global::<crate::Theme>().get_font().to_string(),
         });
         let _ = std::fs::write(path, state.to_string());
     }
@@ -2299,6 +2656,11 @@ impl App {
             return;
         }
         self.keep_draft();
+        self.open_tab(id);
+    }
+
+    fn open_tab(&mut self, id: &str) {
+        self.close_drawer();
         if !self.tabs.iter().any(|t| t == id) {
             self.tabs.push(id.to_owned());
         }
@@ -2317,6 +2679,7 @@ impl App {
         self.chosen.clear();
         self.escaped = None;
         self.load(id);
+        self.restore_inbox(id);
         self.sync_folder();
         self.load_waiting();
         self.load_shells();
@@ -2325,6 +2688,7 @@ impl App {
     }
 
     fn new_session(&mut self) {
+        self.close_drawer();
         self.restored = true;
         self.keep_draft();
         self.folder = self.folder_here();
@@ -2557,7 +2921,7 @@ impl App {
             let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
             if name == "btw" {
                 if args.trim().is_empty() {
-                    return self.entry("Ask a side question", "", Entry::Aside);
+                    return self.open_aside();
                 }
                 return self.ask_btw(args.trim());
             }
@@ -2639,12 +3003,8 @@ impl App {
                     return;
                 }
                 if app.here.is_none() {
-                    app.drafts.remove("");
-                    if let Some(ui) = app.ui.upgrade() {
-                        app.drafts.insert(id.clone(), ui.get_draft().into());
-                    }
                     app.load_list();
-                    app.go(&id);
+                    app.adopt_session(&id);
                 } else {
                     app.load(&id);
                 }
@@ -2672,17 +3032,7 @@ impl App {
                 if let Some(id) = retry.get() {
                     app.load_list();
                     if app.here.is_none() {
-                        app.keep_draft();
-                        if let Some(saved) = app.drafts.remove("") {
-                            app.drafts.insert(id.clone(), saved);
-                        }
-                        if let Some(files) = app.draft_files.remove("") {
-                            app.draft_files.insert(id.clone(), files);
-                        }
-                        if let Some(ui) = app.ui.upgrade() {
-                            ui.set_draft(SharedString::new());
-                        }
-                        app.go(id);
+                        app.adopt_session(id);
                     }
                 }
                 app.say(&format!("Send failed; draft restored: {}", e.0));
@@ -2690,6 +3040,14 @@ impl App {
             },
         );
         self.draw_prompt();
+    }
+
+    fn adopt_session(&mut self, id: &str) {
+        self.drafts.remove("");
+        self.draft_files.remove("");
+        self.here = Some(id.to_owned());
+        self.keep_draft();
+        self.open_tab(id);
     }
 
     fn reply(&mut self, decision: &str) {
@@ -3019,18 +3377,19 @@ impl App {
         ui.set_items(model_of(items));
         ui.set_at(self.dialog.at as i32);
         ui.set_dialog_title(self.dialog.title.as_str().into());
+        if !self.dialog.kind.is_empty() && ui.get_dialog().is_empty() {
+            ui.set_toast(SharedString::new());
+        }
         ui.set_dialog(self.dialog.kind.into());
         ui.set_shell_output(self.shell_output.as_str().into());
-        ui.set_diff_text(self.diff_text.as_str().into());
-        ui.set_aside_question(self.aside_question.as_str().into());
-        ui.set_aside_answer(
-            StyledText::from_markdown(&self.aside_answer)
-                .unwrap_or_else(|_| StyledText::from_plain_text(&self.aside_answer)),
-        );
+        ui.set_diff_lines(model_of(diff_lines(&self.diff_text)));
+        if self.dialog.kind == "aside" {
+            self.draw_aside(&ui);
+        }
         self.record();
         match self.dialog.kind {
             "list" => ui.invoke_focus_dialog(),
-            "" => ui.invoke_focus_prompt(),
+            "" if !self.drawer_open() => ui.invoke_focus_prompt(),
             _ => ui.invoke_focus_keys(),
         }
     }
@@ -3044,8 +3403,8 @@ impl App {
         self.shell_open = None;
         self.shell_output.clear();
         self.diff_text.clear();
-        self.aside_question.clear();
-        self.aside_answer.clear();
+        self.aside_at = None;
+        self.aside_failed.clear();
         self.show_dialog();
     }
 
@@ -3306,6 +3665,31 @@ impl App {
         }
     }
 
+    fn drawer_open(&self) -> bool {
+        (self.narrow && self.sessions_open) || (self.details_drawer && self.sidebar)
+    }
+
+    fn close_drawer(&mut self) {
+        if self.narrow {
+            self.sessions_open = false;
+        }
+        if self.details_drawer {
+            self.sidebar = false;
+        }
+    }
+
+    fn panel_changed(&mut self) {
+        self.hide_suggestions();
+        self.draw();
+        if let Some(ui) = self.ui.upgrade() {
+            if self.drawer_open() {
+                ui.invoke_focus_keys();
+            } else if self.dialog.kind.is_empty() {
+                ui.invoke_focus_prompt();
+            }
+        }
+    }
+
     /// Everything that can be asked for by name, pressed or typed.
     pub fn run(&mut self, what: &str, arg: &str) {
         if self.leader && what != "resize" {
@@ -3313,25 +3697,24 @@ impl App {
         }
         match what {
             "resize" => {
-                let narrow = arg == "narrow";
-                if narrow != self.narrow {
-                    if narrow {
-                        self.wide_panels = (self.sidebar, self.sessions_open);
-                        self.sidebar = false;
-                        self.sessions_open = false;
-                    } else {
-                        (self.sidebar, self.sessions_open) = self.wide_panels;
-                    }
-                    self.narrow = narrow;
+                if !self.details_drawer {
+                    self.wide_panels.0 = self.sidebar;
                 }
-                self.draw();
+                if !self.narrow {
+                    self.wide_panels.1 = self.sessions_open;
+                }
+                self.narrow = arg == "narrow";
+                self.details_drawer = arg != "wide";
+                self.sidebar = !self.details_drawer && self.wide_panels.0;
+                self.sessions_open = !self.narrow && self.wide_panels.1;
+                self.panel_changed();
             }
             "sessions-panel" => {
                 self.sessions_open = !self.sessions_open;
-                if self.sessions_open && self.narrow {
+                if self.sessions_open && self.details_drawer {
                     self.sidebar = false;
                 }
-                self.draw();
+                self.panel_changed();
             }
             "project" => {
                 if !self.collapsed.remove(arg) {
@@ -3340,26 +3723,14 @@ impl App {
                 self.draw();
             }
             "diff" => self.open_diff(arg),
+            "copy-diff" => self.copy(&self.diff_text.clone(), "Diff"),
             "add-todo" => self.entry("Add a todo", "", Entry::Todo),
-            "toggle-todo" => {
-                if let Some(id) = self.here.clone()
-                    && let Some(list) = self.todos.get_mut(&id)
-                    && let Some(t) = list.iter_mut().find(|t| t.id == arg)
-                {
+            "toggle-todo" => self.edit_todos(|list| {
+                if let Some(t) = list.iter_mut().find(|t| t.id == arg) {
                     t.done = !t.done;
-                    self.save_todos();
-                    self.draw();
                 }
-            }
-            "remove-todo" => {
-                if let Some(id) = self.here.clone()
-                    && let Some(list) = self.todos.get_mut(&id)
-                {
-                    list.retain(|t| t.id != arg);
-                    self.save_todos();
-                    self.draw();
-                }
-            }
+            }),
+            "remove-todo" => self.edit_todos(|list| list.retain(|t| t.id != arg)),
             "keep-note" => self.keep_last_reply(),
             "keep-clipboard" => {
                 if !self.config.breadpad.notes {
@@ -3377,13 +3748,12 @@ impl App {
                     );
                 }
             }
-            "aside" => self.entry("Ask a side question", "", Entry::Aside),
+            "aside" => self.open_aside(),
+            "aside-older" => self.step_aside(false),
+            "aside-newer" => self.step_aside(true),
+            "aside-new" => self.entry("Ask a side question", "", Entry::Aside),
             "shell" => self.open_shell(arg),
             "subagent" => self.go(arg),
-            "show-active" => {
-                self.sidebar = true;
-                self.draw_sidebar();
-            }
             "toggle" => {
                 if !self.unfolded.remove(arg) {
                     self.unfolded.insert(arg.to_owned());
@@ -3472,9 +3842,12 @@ impl App {
                 self.close(&here);
             }
             "new" => self.new_session(),
-            "sidebar" => {
-                self.sidebar = !self.sidebar;
-                self.draw_sidebar();
+            "sidebar" | "show-active" => {
+                self.sidebar = what == "show-active" || !self.sidebar;
+                if self.sidebar && self.narrow {
+                    self.sessions_open = false;
+                }
+                self.panel_changed();
             }
             "sessions" => {
                 let all = self
@@ -3546,6 +3919,15 @@ impl App {
                 self.list_dialog("Skills", all);
             }
             "palette" => {
+                let leader = if self
+                    .ui
+                    .upgrade()
+                    .is_some_and(|ui| !ui.get_draft().is_empty())
+                {
+                    "Ctrl Shift X"
+                } else {
+                    "Ctrl X"
+                };
                 let mut all: Vec<(Item, Act)> = OWN
                     .iter()
                     .map(|c| {
@@ -3561,7 +3943,7 @@ impl App {
                         one.group = if c.letter == ' ' {
                             SharedString::new()
                         } else {
-                            format!("Ctrl X {}", c.letter.to_ascii_uppercase()).into()
+                            format!("{leader} {}", c.letter.to_ascii_uppercase()).into()
                         };
                         (one, Act::Run(c.what, String::new()))
                     })
@@ -3846,6 +4228,21 @@ impl App {
             return false;
         }
         let letter = key.chars().next().unwrap_or(' ').to_ascii_lowercase();
+        if self.dialog.kind.is_empty() && self.drawer_open() {
+            if is(Key::Escape) {
+                self.close_drawer();
+                self.panel_changed();
+                return true;
+            }
+            // Tab, activation and scrolling belong to the drawer alone.
+            if self.leader && !matches!(letter, 'b' | 'i') {
+                self.lead(false);
+                return true;
+            }
+            if !(self.leader || control && letter == 'x') {
+                return false;
+            }
+        }
         if self.leader {
             self.lead(false);
             if let Some(n) = letter.to_digit(10).filter(|&n| n > 0) {
@@ -3879,6 +4276,10 @@ impl App {
                     return true;
                 }
             }
+            if self.dialog.kind == "aside" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
+                self.step_aside(is(Key::RightArrow));
+                return true;
+            }
             if self.dialog.kind != "list" {
                 if self.dialog.kind == "guard" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
                     self.set_guard(if is(Key::LeftArrow) {
@@ -3888,6 +4289,9 @@ impl App {
                     });
                     return true;
                 }
+                return false;
+            }
+            if !ui.get_search_focused() {
                 return false;
             }
             if let Some(entry) = self.dialog.entry.clone() {
@@ -3914,6 +4318,9 @@ impl App {
         }
 
         let empty = ui.get_draft().is_empty();
+        if !ui.get_prompt_focused() && (is(Key::Return) || key == " ") {
+            return false;
+        }
         if !self.suggestions.is_empty() && !control && !shift && !alt {
             let n = self.suggestions.len();
             if is(Key::Escape) {
@@ -3939,7 +4346,7 @@ impl App {
             .is_some();
         if control {
             match letter {
-                'x' if empty => self.lead(true),
+                'x' if empty || shift || self.drawer_open() => self.lead(true),
                 'p' => self.run("palette", ""),
                 'r' => self.run("rename", ""),
                 't' if shift => return false,
@@ -3968,7 +4375,7 @@ impl App {
             self.near(if is(Key::UpArrow) { -1 } else { 1 });
             return true;
         }
-        if is(Key::Backtab) || shift && is(Key::Tab) {
+        if alt && letter == 'a' {
             let all: Vec<String> = self
                 .primary()
                 .iter()
@@ -3981,7 +4388,7 @@ impl App {
             }
             return true;
         }
-        if asking && empty {
+        if asking && empty && ui.get_prompt_focused() {
             if is(Key::Return) {
                 if shift {
                     return true;
@@ -3994,7 +4401,8 @@ impl App {
                 return true;
             }
         }
-        if empty
+        if !asking
+            && (alt || (empty && !ui.get_ask().custom))
             && let Some(form) = self.here.as_ref().and_then(|id| self.asks.form(id))
             && let Some(n) = letter.to_digit(10).filter(|&n| n > 0)
             && let Some(choice) =
@@ -4190,12 +4598,64 @@ fn save_state(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn load_todos() -> (HashMap<String, Vec<TodoItem>>, Option<String>) {
-    match std::fs::read(todos_file())
-        .and_then(|b| serde_json::from_slice(&b).map_err(std::io::Error::other))
-    {
+type Todos = HashMap<String, Vec<TodoItem>>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Aside {
+    question: String,
+    answer: String,
+}
+
+type Asides = HashMap<String, Vec<Aside>>;
+
+fn asides_file() -> std::path::PathBuf {
+    tabs_file().with_file_name("btw.json")
+}
+
+fn read_state<T: serde::de::DeserializeOwned + Default>(
+    path: &std::path::Path,
+) -> std::io::Result<T> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Read, change and write under a lock, so that other windows are not undone.
+fn update_state<T: Serialize + serde::de::DeserializeOwned + Default>(
+    path: &std::path::Path,
+    edit: impl FnOnce(&mut T),
+) -> std::io::Result<T> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    // Atomic replacement changes the file inode. Lock the stable directory instead.
+    let lock = std::fs::File::open(folder)?;
+    lock.lock()?;
+    let mut state = read_state(path)?;
+    edit(&mut state);
+    save_state(
+        path,
+        &serde_json::to_vec(&state).map_err(std::io::Error::other)?,
+    )?;
+    Ok(state)
+}
+
+fn read_todos(path: &std::path::Path) -> std::io::Result<Todos> {
+    read_state(path)
+}
+
+fn update_todos(path: &std::path::Path, edit: impl FnOnce(&mut Todos)) -> std::io::Result<Todos> {
+    update_state(path, edit)
+}
+
+fn load_todos() -> (Todos, Option<String>) {
+    match read_todos(&todos_file()) {
         Ok(todos) => (todos, None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (HashMap::new(), None),
         Err(e) => (
             HashMap::new(),
             Some(format!("Cannot read todos.json; saving disabled: {e}")),
@@ -4333,6 +4793,46 @@ const OWN: &[Own] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_headers_are_distinct_from_changes() {
+        let rows = diff_lines("file\n--- a\n+++ b\n@@ -1 +1 @@\n--- old\n+++ new\n equal");
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [
+                "file", "context", "context", "hunk", "remove", "add", "context"
+            ]
+        );
+    }
+
+    #[test]
+    fn concurrent_todo_updates_preserve_other_windows_and_invalid_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("todos.json");
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    update_todos(path, |todos| {
+                        todos
+                            .entry((n % 2).to_string())
+                            .or_default()
+                            .push(TodoItem {
+                                id: n.to_string(),
+                                text: "task".into(),
+                                done: false,
+                            });
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        let saved = read_todos(&path).unwrap();
+        assert_eq!((saved["0"].len(), saved["1"].len()), (4, 4));
+        std::fs::write(&path, b"broken").unwrap();
+        assert!(update_todos(&path, |todos| todos.clear()).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"broken");
+    }
 
     #[test]
     fn refresh_bursts_collapse_to_one_retry() {
