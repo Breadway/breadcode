@@ -44,6 +44,9 @@ const PAGE: usize = 200;
 #[derive(Default)]
 struct Open {
     session: Session,
+    inbox_request: Option<std::sync::Arc<()>>,
+    inbox_stale: bool,
+    history_request: Option<std::sync::Arc<()>>,
     /// Where the messages before these are.
     older: Option<String>,
     loaded: bool,
@@ -166,6 +169,7 @@ pub struct App {
     suggestions: Vec<Item>,
     suggestion: usize,
     chosen: Vec<String>,
+    choice_field: Option<(String, usize)>,
     escaped: Option<Instant>,
     #[cfg(debug_assertions)]
     positions: HashMap<String, (f32, f32)>,
@@ -437,6 +441,7 @@ impl App {
             suggestions: Vec::new(),
             suggestion: 0,
             chosen: Vec::new(),
+            choice_field: None,
             escaped: None,
             #[cfg(debug_assertions)]
             positions: HashMap::new(),
@@ -568,6 +573,7 @@ impl App {
         let ids: Vec<String> = self.open.keys().cloned().collect();
         for id in ids {
             self.load(&id);
+            self.restore_inbox(&id);
         }
     }
 
@@ -905,6 +911,45 @@ impl App {
             .find(|m| m["id"] == model["id"] && m["providerID"] == model["providerID"])
     }
 
+    fn restore_inbox(&mut self, id: &str) {
+        let Some(open) = self.open.get_mut(id) else {
+            return;
+        };
+        if open.inbox_request.is_some() {
+            open.inbox_stale = true;
+            return;
+        }
+        let ticket = std::sync::Arc::new(());
+        open.inbox_request = Some(ticket.clone());
+        let path = format!("/api/session/{id}/inbox");
+        let id = id.to_owned();
+        self.ask(
+            move |api| Ok(api.data(&path)),
+            move |app, result| {
+                let Some(open) = app.open.get_mut(&id) else {
+                    return;
+                };
+                if open
+                    .inbox_request
+                    .as_ref()
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &ticket))
+                {
+                    open.inbox_request = None;
+                    if std::mem::take(&mut open.inbox_stale) {
+                        return app.restore_inbox(&id);
+                    }
+                    let items = match result {
+                        Ok(items) => items,
+                        Err(e) => return app.say(&e.0),
+                    };
+                    open.session.restore_inbox(&items);
+                    app.draw_prompt();
+                    app.record();
+                }
+            },
+        );
+    }
+
     fn load(&mut self, id: &str) {
         let open = self.open.entry(id.to_owned()).or_insert_with(|| Open {
             session: Session::new(id),
@@ -1118,7 +1163,13 @@ impl App {
         let again = std::mem::take(&mut open.stale);
         let (info, mut page, children, guard) = match answer {
             Ok(found) => found,
-            Err(e) => return self.say(&e.0),
+            Err(e) => {
+                self.say(&e.0);
+                if again {
+                    self.load(id);
+                }
+                return;
+            }
         };
         let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
         messages.reverse();
@@ -1127,6 +1178,7 @@ impl App {
             .filter(|c| !c.is_empty())
             .map(str::to_owned);
         if !open.session.load_page(messages, next.is_some()) {
+            open.history_request = None;
             open.older = next;
         }
         open.session.reverted = info["revert"]["messageID"].as_str().map(str::to_owned);
@@ -1158,9 +1210,14 @@ impl App {
 
     fn earlier(&mut self) {
         let Some(id) = self.here.clone() else { return };
-        let Some(cursor) = self.open.get_mut(&id).and_then(|o| o.older.take()) else {
+        let Some(open) = self.open.get_mut(&id) else {
             return;
         };
+        let Some(cursor) = open.older.take() else {
+            return;
+        };
+        let ticket = std::sync::Arc::new(());
+        open.history_request = Some(ticket.clone());
         let asked = id.clone();
         self.ask(
             move |api| {
@@ -1174,6 +1231,14 @@ impl App {
                 let Some(open) = app.open.get_mut(&id) else {
                     return;
                 };
+                if !open
+                    .history_request
+                    .as_ref()
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &ticket))
+                {
+                    return;
+                }
+                open.history_request = None;
                 let mut page = match result {
                     Ok(page) if page["data"].is_array() => page,
                     other => {
@@ -1300,6 +1365,13 @@ impl App {
                 Duration::from_millis(300),
                 || with(App::load_shells),
             );
+        }
+        // A live inbox event can overtake a reconnect snapshot. Request a fresh one.
+        if kind.starts_with("session.inbox.")
+            && let Some(id) = &about
+            && self.open.get(id).is_some_and(|o| o.inbox_request.is_some())
+        {
+            self.restore_inbox(id);
         }
         let change = about
             .as_ref()
@@ -1618,15 +1690,19 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn save_todos(&mut self) {
+    fn edit_todos(&mut self, edit: impl FnOnce(&mut Vec<TodoItem>)) {
+        let Some(id) = self.here.clone() else {
+            return self.say("Start a session first");
+        };
         if self.todos_read_only {
             return self.say("Unable to save: repair todos.json first");
         }
-        if let Err(e) = serde_json::to_vec(&self.todos)
-            .map_err(std::io::Error::other)
-            .and_then(|data| save_state(&todos_file(), &data))
-        {
-            self.say(&format!("Could not save todos: {e}"));
+        match update_todos(&todos_file(), |todos| edit(todos.entry(id).or_default())) {
+            Ok(saved) => {
+                self.todos = saved;
+                self.draw();
+            }
+            Err(e) => self.say(&format!("Could not save todos: {e}")),
         }
     }
 
@@ -1699,23 +1775,19 @@ impl App {
     }
 
     fn add_todo(&mut self, text: &str) {
-        let Some(id) = self.here.clone() else {
-            return self.say("Start a session first");
-        };
         let text = text.trim();
         if text.is_empty() {
             return;
         }
-        let list = self.todos.entry(id).or_default();
-        let n = list.len() + 1;
-        let stamp = now_ms();
-        list.push(TodoItem {
-            id: format!("todo-{stamp}-{n}"),
-            text: text.to_owned(),
-            done: false,
+        self.edit_todos(|list| {
+            let n = list.len() + 1;
+            let stamp = now_ms();
+            list.push(TodoItem {
+                id: format!("todo-{stamp}-{n}"),
+                text: text.to_owned(),
+                done: false,
+            });
         });
-        self.save_todos();
-        self.draw();
     }
 
     /// `/btw`: one-shot answer from the session's context, not added to the
@@ -1800,11 +1872,15 @@ impl App {
     }
 
     fn pick_attachments(&mut self) {
+        let here = self.here.clone();
         let folder = std::path::PathBuf::from(self.folder_here());
         self.say("Choosing files in Files");
         self.ask(
             move |_| Ok(integrations::pick_files(&folder, "Attach files")),
-            |app, picked| {
+            move |app, picked| {
+                if app.here != here {
+                    return app.say("Session changed; no files attached");
+                }
                 if let Some(paths) = picked
                     && !paths.is_empty()
                 {
@@ -2019,6 +2095,15 @@ impl App {
 
     fn draw_asks(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        let field = self
+            .here
+            .as_ref()
+            .and_then(|id| self.asks.form(id))
+            .map(|form| (text(&form["id"]).to_owned(), self.chosen_field(form)));
+        if self.choice_field != field {
+            self.chosen.clear();
+            self.choice_field = field;
+        }
         let mut ask = Ask::default();
         if let Some(id) = &self.here {
             if let Some(p) = self.asks.permission(id) {
@@ -2299,6 +2384,10 @@ impl App {
             return;
         }
         self.keep_draft();
+        self.open_tab(id);
+    }
+
+    fn open_tab(&mut self, id: &str) {
         if !self.tabs.iter().any(|t| t == id) {
             self.tabs.push(id.to_owned());
         }
@@ -2317,6 +2406,7 @@ impl App {
         self.chosen.clear();
         self.escaped = None;
         self.load(id);
+        self.restore_inbox(id);
         self.sync_folder();
         self.load_waiting();
         self.load_shells();
@@ -2639,12 +2729,8 @@ impl App {
                     return;
                 }
                 if app.here.is_none() {
-                    app.drafts.remove("");
-                    if let Some(ui) = app.ui.upgrade() {
-                        app.drafts.insert(id.clone(), ui.get_draft().into());
-                    }
                     app.load_list();
-                    app.go(&id);
+                    app.adopt_session(&id);
                 } else {
                     app.load(&id);
                 }
@@ -2672,17 +2758,7 @@ impl App {
                 if let Some(id) = retry.get() {
                     app.load_list();
                     if app.here.is_none() {
-                        app.keep_draft();
-                        if let Some(saved) = app.drafts.remove("") {
-                            app.drafts.insert(id.clone(), saved);
-                        }
-                        if let Some(files) = app.draft_files.remove("") {
-                            app.draft_files.insert(id.clone(), files);
-                        }
-                        if let Some(ui) = app.ui.upgrade() {
-                            ui.set_draft(SharedString::new());
-                        }
-                        app.go(id);
+                        app.adopt_session(id);
                     }
                 }
                 app.say(&format!("Send failed; draft restored: {}", e.0));
@@ -2690,6 +2766,14 @@ impl App {
             },
         );
         self.draw_prompt();
+    }
+
+    fn adopt_session(&mut self, id: &str) {
+        self.drafts.remove("");
+        self.draft_files.remove("");
+        self.here = Some(id.to_owned());
+        self.keep_draft();
+        self.open_tab(id);
     }
 
     fn reply(&mut self, decision: &str) {
@@ -3341,25 +3425,12 @@ impl App {
             }
             "diff" => self.open_diff(arg),
             "add-todo" => self.entry("Add a todo", "", Entry::Todo),
-            "toggle-todo" => {
-                if let Some(id) = self.here.clone()
-                    && let Some(list) = self.todos.get_mut(&id)
-                    && let Some(t) = list.iter_mut().find(|t| t.id == arg)
-                {
+            "toggle-todo" => self.edit_todos(|list| {
+                if let Some(t) = list.iter_mut().find(|t| t.id == arg) {
                     t.done = !t.done;
-                    self.save_todos();
-                    self.draw();
                 }
-            }
-            "remove-todo" => {
-                if let Some(id) = self.here.clone()
-                    && let Some(list) = self.todos.get_mut(&id)
-                {
-                    list.retain(|t| t.id != arg);
-                    self.save_todos();
-                    self.draw();
-                }
-            }
+            }),
+            "remove-todo" => self.edit_todos(|list| list.retain(|t| t.id != arg)),
             "keep-note" => self.keep_last_reply(),
             "keep-clipboard" => {
                 if !self.config.breadpad.notes {
@@ -4190,12 +4261,38 @@ fn save_state(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn load_todos() -> (HashMap<String, Vec<TodoItem>>, Option<String>) {
-    match std::fs::read(todos_file())
-        .and_then(|b| serde_json::from_slice(&b).map_err(std::io::Error::other))
-    {
+type Todos = HashMap<String, Vec<TodoItem>>;
+
+fn read_todos(path: &std::path::Path) -> std::io::Result<Todos> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Todos::new()),
+        Err(e) => Err(e),
+    }
+}
+
+fn update_todos(path: &std::path::Path, edit: impl FnOnce(&mut Todos)) -> std::io::Result<Todos> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    // Atomic replacement changes the file inode. Lock the stable directory instead.
+    let lock = std::fs::File::open(folder)?;
+    lock.lock()?;
+    let mut todos = read_todos(path)?;
+    edit(&mut todos);
+    save_state(
+        path,
+        &serde_json::to_vec(&todos).map_err(std::io::Error::other)?,
+    )?;
+    Ok(todos)
+}
+
+fn load_todos() -> (Todos, Option<String>) {
+    match read_todos(&todos_file()) {
         Ok(todos) => (todos, None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (HashMap::new(), None),
         Err(e) => (
             HashMap::new(),
             Some(format!("Cannot read todos.json; saving disabled: {e}")),
@@ -4333,6 +4430,35 @@ const OWN: &[Own] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_todo_updates_preserve_other_windows_and_invalid_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("todos.json");
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    update_todos(path, |todos| {
+                        todos
+                            .entry((n % 2).to_string())
+                            .or_default()
+                            .push(TodoItem {
+                                id: n.to_string(),
+                                text: "task".into(),
+                                done: false,
+                            });
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        let saved = read_todos(&path).unwrap();
+        assert_eq!((saved["0"].len(), saved["1"].len()), (4, 4));
+        std::fs::write(&path, b"broken").unwrap();
+        assert!(update_todos(&path, |todos| todos.clear()).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"broken");
+    }
 
     #[test]
     fn refresh_bursts_collapse_to_one_retry() {

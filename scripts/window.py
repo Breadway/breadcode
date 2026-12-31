@@ -674,12 +674,17 @@ def main(keys, app):
     lead("w")
     until("closing it returns to the first session", lambda s: s["here"] == first and s["tabs"] == [first], 4)
 
+    prompt("slow please")
+    until("active before restart", lambda s: s["busy"])
+    prompt("queued across restart")
+    until("prompt queued before restart", lambda s: s["queued"] == 1)
     app.terminate()
     app.wait()
     os.remove(STATE)
     again = start()
     until("tabs are kept between runs", lambda s: s["tabs"] == [first])
     until("and the conversation is loaded again", has("prompt", text="please run it"))
+    until("pending prompt restored from inbox", lambda s: s["queued"] == 1, 5)
     again.terminate()
     again.wait()
 

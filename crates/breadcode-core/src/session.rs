@@ -106,7 +106,8 @@ impl Session {
         let start = if has_older {
             old.iter()
                 .position(|m| seen.contains(text(&m["id"])))
-                .unwrap_or(old.len())
+                // Disjoint pages have an unknown gap. Start over at the new cursor.
+                .unwrap_or(0)
         } else {
             0
         };
@@ -139,6 +140,20 @@ impl Session {
         page.retain(|m| m["id"].as_str().is_none_or(|id| seen.insert(id.to_owned())));
         page.append(&mut self.messages);
         self.messages = page;
+    }
+
+    pub fn restore_inbox(&mut self, items: &Value) {
+        let Some(items) = items.as_array() else {
+            return;
+        };
+        let mut queued = Vec::new();
+        for item in items.iter().filter(|i| i["type"] == "user") {
+            let Some(id) = item["id"].as_str().or_else(|| item["inboxID"].as_str()) else {
+                return;
+            };
+            queued.push((id.to_owned(), text(&item["payload"]["text"]).to_owned()));
+        }
+        self.queued = queued;
     }
 
     /// Apply an event of this session.
@@ -244,6 +259,7 @@ impl Session {
                 if item["type"] != "user" {
                     return Change::Nothing;
                 }
+                self.queued.retain(|q| q.0 != text(&data["inboxID"]));
                 self.queued.push((
                     text(&data["inboxID"]).into(),
                     text(&item["payload"]["text"]).into(),
@@ -351,6 +367,30 @@ pub fn about(event: &Value) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn disjoint_refresh_resets_history_and_accepts_missing_page() {
+        let mut s = Session::new("s");
+        s.load(vec![json!({"id":"a"})]);
+        assert!(!s.load_page(vec![json!({"id":"c"})], true));
+        s.prepend(vec![json!({"id":"a"}), json!({"id":"b"})]);
+        assert_eq!(
+            s.messages.iter().map(|m| &m["id"]).collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+    }
+
+    #[test]
+    fn reconnect_replaces_stale_queue_and_tolerates_replayed_events() {
+        let mut s = Session::new("s");
+        s.queued.push(("old".into(), "gone".into()));
+        let item = json!({"type":"user","id":"new","payload":{"text":"hello"}});
+        s.restore_inbox(&json!([item, {"type":"system"}]));
+        assert_eq!(s.queued, [("new".into(), "hello".into())]);
+        s.apply(&json!({"type":"session.inbox.enqueued","data":{"inboxID":"new","item":item}}));
+        assert_eq!(s.queued.len(), 1);
+        s.restore_inbox(&json!([]));
+        assert!(s.queued.is_empty());
+    }
     use super::*;
 
     fn event(kind: &str, data: Value) -> Value {
