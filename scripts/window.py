@@ -28,6 +28,9 @@ CODES |= dict(zip("zxcvbnm", range(44, 51))) | dict(zip("1234567890", range(2, 1
 CODES |= {
     " ": 57,
     "enter": 28,
+    ";": 39,
+    "-": 12,
+    "`": 41,
     "tab": 15,
     "esc": 1,
     "down": 108,
@@ -41,7 +44,7 @@ CODES |= {
     "pageup": 104,
     "pagedown": 109,
 }
-SHIFTED = {"!": "1", "@": "2"}
+SHIFTED = {"!": "1", "@": "2", "*": "8", ":": ";"}
 
 
 class Keyboard:
@@ -400,12 +403,44 @@ def main(keys, app):
     until("the mention is sent", lambda s: not s["busy"] and any("picture.png" in r["text"] for r in s["rows"] if r["kind"] == "prompt"), 6)
 
     before_prompts = len(rows("prompt"))
-    prompt("/btw what is next")
+    prompt("/btw what is **next**")
+    until("btw says it is waiting", lambda s: s["dialog"] == "aside" and "so far" in s["aside_status"], 3)
+    shot("btw-waiting")
+    keys.tap("esc")
+    until("waiting can be closed", lambda s: s["dialog"] == "")
+    prompt("/btw")
+    until("plain btw returns to the question", lambda s: s["dialog"] == "aside", 3)
     until("btw shows its answer in a dialog", lambda s: s["dialog"] == "aside" and "A side answer." in s["aside_answer"], 8)
     check("btw does not add a prompt to the transcript", len(rows("prompt")) == before_prompts)
     shot("btw")
     keys.tap("esc")
     until("btw closes", lambda s: s["dialog"] == "")
+    prompt("/btw and after that")
+    until("a second side answer", lambda s: s["dialog"] == "aside" and s["aside_position"] == "2 of 2" and s["aside_status"] == "", 10)
+    keys.tap("left")
+    until("an earlier side answer opens", lambda s: s["aside_position"] == "1 of 2" and s["aside_question"] == "what is **next**", 3)
+    keys.tap("esc")
+    until("btw closes again", lambda s: s["dialog"] == "")
+    prompt("/btw")
+    until("earlier side answers reopen", lambda s: s["dialog"] == "aside" and s["aside_position"] == "2 of 2", 3)
+    keys.tap("esc")
+    until("btw closes for good", lambda s: s["dialog"] == "")
+    keys.type("some **bold** words and `code`:")
+    keys.tap("enter", SHIFT)
+    keys.type("- first")
+    keys.tap("enter", SHIFT)
+    keys.type("- second")
+    keys.tap("enter")
+    until("a markdown prompt is sent", lambda s: any("**bold**" in r["text"] for r in s["rows"] if r["kind"] == "prompt"), 6)
+    until("its turn is over", lambda s: not s["busy"], 20)
+    time.sleep(0.8)
+    shot("markdown-prompt")
+    lead("m")
+    until("model list opens", lambda s: s["dialog"] == "list", 4)
+    time.sleep(0.8)
+    shot("model-list")
+    keys.tap("esc")
+    until("model list closes", lambda s: s["dialog"] == "")
 
     prompt("write a file")
     until("a written file is listed under changes", lambda s: any("created.txt" in f["path"] for f in s["files"]), 8)

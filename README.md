@@ -27,6 +27,7 @@ service and real sessions.
 - **The prompt** grows as you write. `/` lists commands and skills, `@` searches
   files (`@path` mention), `!` runs a shell command. `/btw question` asks a
   side question from the session context without adding to the conversation.
+  Plain `/btw` reopens earlier answers, and Left and Right step through them.
   `/jev-mode autonomous|supervised` changes the guard mode. Enter steers the
   turn at the next model call; Shift+Enter starts a new line. Ctrl+B puts active
   foreground tools in the background. Ctrl+V pastes a clipboard image or copied
@@ -66,7 +67,7 @@ Breadcode follows Knead's live colours, type, spacing, corners and motion.
 Without Knead, `bread-theme` supplies the BOS dark surfaces, wallpaper accent
 and contrasting button text. Motion follows Knead's usual,
 calm, quick, bouncy or none setting. Instant mode also disables animations.
-While a reply runs, the prompt's outline gently pulses,
+While a reply runs, a light travels round the prompt,
 and a turn that succeeds ends in confetti. `reduced_motion = true` turns all of
 it off.
 

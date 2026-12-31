@@ -2,6 +2,17 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Glyph, Mono, Note, Press, Words } from "parts.slint";
 
+export struct Part {
+    kind: string,
+    text: string,
+    styled: styled-text,
+    note: string,
+    indent: int,
+    cells: [[styled-text]],
+    widths: [int],
+    total: int,
+}
+
 export struct UiRow {
     kind: string,
     key: string,
@@ -18,6 +29,7 @@ export struct UiRow {
     widths: [int],
     total: int,
     fresh: bool,
+    parts: [Part],
 }
 
 export global Do {
@@ -28,7 +40,113 @@ export global Do {
     callback key(string, bool, bool, bool) -> bool;
 }
 
-component Line inherits Rectangle {
+// One piece of Markdown, in a reply, a prompt or a side answer.
+component Block inherits VerticalLayout {
+    in property <Part> data;
+    in property <length> room;
+    if root.data.kind == "text": HorizontalLayout {
+        padding-left: 16px + root.data.indent * 8px + (root.data.indent > 0 ? (root.data.indent - 1) * 14px : 0px);
+        padding-right: Theme.section;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: Theme.base;
+        if root.data.note != "": Words {
+            text: root.data.note;
+            color: Theme.mute;
+            font-size: Theme.reading;
+            vertical-alignment: top;
+            min-width: 16px;
+        }
+        StyledText {
+            text: root.data.styled;
+            default-color: Theme.fg;
+            default-font-family: Theme.font;
+            default-font-size: Theme.reading;
+            link-color: Theme.accent;
+            selectable: true;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on;
+            max-width: 780px;
+            link-clicked(url) => { Do.run("link", url); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if root.data.kind == "heading": VerticalLayout {
+        padding-left: Theme.section;
+        padding-right: Theme.section;
+        padding-top: Theme.wider;
+        padding-bottom: Theme.tight;
+        Words { text: root.data.text; font-size: Theme.heading; color: Theme.accent; wrap: word-wrap; }
+    }
+    if root.data.kind == "code": VerticalLayout {
+        padding-left: Theme.section;
+        padding-right: Theme.section;
+        padding-top: Theme.tight;
+        padding-bottom: Theme.base;
+        Rectangle {
+            border-radius: Theme.card;
+            background: Theme.raise;
+            VerticalLayout {
+                padding: Theme.wider;
+                TextInput {
+                    text: root.data.text;
+                    read-only: true;
+                    wrap: word-wrap;
+                    color: Theme.fg;
+                    font-family: Theme.mono;
+                    font-size: Theme.label;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.on;
+                }
+            }
+        }
+    }
+    if root.data.kind == "table": HorizontalLayout {
+        padding-left: Theme.section;
+        padding-right: Theme.section;
+        padding-top: Theme.base;
+        padding-bottom: Theme.base;
+        frame := Rectangle {
+            // No wider than the words need, when they are few.
+            property <length> wide: max(root.data.widths.length * 32px, min(root.room - 32px, root.data.total * 9px + root.data.widths.length * 24px));
+            width: self.wide;
+            border-radius: Theme.control;
+            border-width: 1px;
+            border-color: Theme.line-rest;
+            clip: true;
+            VerticalLayout {
+                for line[n] in root.data.cells: Rectangle {
+                    background: n == 0 ? Theme.raise2 : mod(n, 2) == 0 ? Theme.raise : transparent;
+                    HorizontalLayout {
+                        for cell[c] in line: VerticalLayout {
+                            // Padding is each column's own; only the words share the rest.
+                            // Guarded, as the total is briefly 0 while a row changes kind.
+                            width: max(32px, 24px + (frame.wide - root.data.widths.length * 24px) * root.data.widths[c] / max(1, root.data.total));
+                            padding: Theme.base;
+                            padding-left: Theme.wider;
+                            padding-right: Theme.wider;
+                            alignment: start;
+                            StyledText {
+                                text: cell;
+                                default-color: n == 0 ? Theme.accent : Theme.fg;
+                                default-font-family: Theme.font;
+                                default-font-size: Theme.label;
+                                link-color: Theme.accent;
+                                selectable: true;
+                                selection-background-color: Theme.accent;
+                                selection-foreground-color: Theme.on;
+                                link-clicked(url) => { Do.run("link", url); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+export component Line inherits Rectangle {
     in property <UiRow> data;
     height: inside.preferred-height;
 
@@ -56,119 +174,23 @@ component Line inherits Rectangle {
                 border-width: 1px;
                 border-color: Theme.line-rest;
                 VerticalLayout {
-                    padding: Theme.wider;
-                    spacing: Theme.base;
-                    TextInput {
-                        text: data.text;
-                        read-only: true;
-                        wrap: word-wrap;
-                        color: Theme.fg;
-                        font-family: Theme.font;
-                        font-size: Theme.reading;
-                        selection-background-color: Theme.accent;
-                        selection-foreground-color: Theme.on;
-                    }
-                    if data.note != "": Note { text: "Attached: " + data.note; wrap: word-wrap; }
-                }
-            }
-        }
-        if data.kind == "text": HorizontalLayout {
-            padding-left: 16px + data.indent * 8px + (data.indent > 0 ? (data.indent - 1) * 14px : 0px);
-            padding-right: Theme.section;
-            padding-top: 5px;
-            padding-bottom: 5px;
-            spacing: Theme.base;
-            if data.note != "": Words {
-                text: data.note;
-                color: Theme.mute;
-                font-size: Theme.reading;
-                vertical-alignment: top;
-                min-width: 16px;
-            }
-            StyledText {
-                text: data.styled;
-                default-color: Theme.fg;
-                default-font-family: Theme.font;
-                default-font-size: Theme.reading;
-                link-color: Theme.accent;
-                selectable: true;
-                selection-background-color: Theme.accent;
-                selection-foreground-color: Theme.on;
-                max-width: 780px;
-                link-clicked(url) => { Do.run("link", url); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        if data.kind == "heading": VerticalLayout {
-            padding-left: Theme.section;
-            padding-right: Theme.section;
-            padding-top: Theme.wider;
-            padding-bottom: Theme.tight;
-            Words { text: data.text; font-size: Theme.heading; color: Theme.accent; wrap: word-wrap; }
-        }
-        if data.kind == "code": VerticalLayout {
-            padding-left: Theme.section;
-            padding-right: Theme.section;
-            padding-top: Theme.tight;
-            padding-bottom: Theme.base;
-            Rectangle {
-                border-radius: Theme.card;
-                background: Theme.raise;
-                VerticalLayout {
-                    padding: Theme.wider;
-                    TextInput {
-                        text: data.text;
-                        read-only: true;
-                        wrap: word-wrap;
-                        color: Theme.fg;
-                        font-family: Theme.mono;
-                        font-size: Theme.label;
-                        selection-background-color: Theme.accent;
-                        selection-foreground-color: Theme.on;
+                    padding-top: Theme.base;
+                    padding-bottom: Theme.base;
+                    for part in data.parts: Block { data: part; room: root.width; }
+                    if data.note != "": HorizontalLayout {
+                        padding-left: Theme.section;
+                        padding-right: Theme.section;
+                        Note { text: "Attached: " + data.note; wrap: word-wrap; }
                     }
                 }
             }
         }
-        if data.kind == "table": HorizontalLayout {
-            padding-left: Theme.section;
-            padding-right: Theme.section;
-            padding-top: Theme.base;
-            padding-bottom: Theme.base;
-            frame := Rectangle {
-                // No wider than the words need, when they are few.
-                property <length> wide: max(data.widths.length * 32px, min(root.width - 32px, data.total * 9px + data.widths.length * 24px));
-                width: self.wide;
-                border-radius: Theme.control;
-                border-width: 1px;
-                border-color: Theme.line-rest;
-                clip: true;
-                VerticalLayout {
-                    for line[n] in data.cells: Rectangle {
-                        background: n == 0 ? Theme.raise2 : mod(n, 2) == 0 ? Theme.raise : transparent;
-                        HorizontalLayout {
-                            for cell[c] in line: VerticalLayout {
-                                width: max(32px, frame.wide * data.widths[c] / data.total);
-                                padding: Theme.base;
-                                padding-left: Theme.wider;
-                                padding-right: Theme.wider;
-                                alignment: start;
-                                StyledText {
-                                    text: cell;
-                                    default-color: n == 0 ? Theme.accent : Theme.fg;
-                                    default-font-family: Theme.font;
-                                    default-font-size: Theme.label;
-                                    link-color: Theme.accent;
-                                    selectable: true;
-                                    selection-background-color: Theme.accent;
-                                    selection-foreground-color: Theme.on;
-                                    link-clicked(url) => { Do.run("link", url); }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Rectangle { horizontal-stretch: 1; }
+        if data.kind == "text" || data.kind == "heading" || data.kind == "code" || data.kind == "table": Block {
+            room: root.width;
+            data: {
+                kind: root.data.kind, text: root.data.text, styled: root.data.styled, note: root.data.note,
+                indent: root.data.indent, cells: root.data.cells, widths: root.data.widths, total: root.data.total,
+            };
         }
         if data.kind == "group" || data.kind == "step" || data.kind == "ended": fold := Rectangle {
             height: 32px;

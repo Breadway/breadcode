@@ -27,6 +27,8 @@ pub struct Row {
     pub open: bool,
     pub indent: u8,
     pub table: Table,
+    /// A prompt, taken apart the way a reply is.
+    pub parts: Vec<Row>,
 }
 
 fn text(value: &Value) -> &str {
@@ -335,8 +337,24 @@ fn group(rows: &mut Vec<Row>, parts: &[(&Value, String)], show: &Show) {
     }
 }
 
-fn reply(rows: &mut Vec<Row>, source: &str, key: &str) {
-    for block in markdown::blocks(source) {
+/// What someone typed, as Markdown, or as it stands if that shows nothing.
+fn prompt_parts(source: &str, key: &str) -> Vec<Row> {
+    let mut parts = markdown_rows(source, key, true);
+    if parts.is_empty() && !source.trim().is_empty() {
+        parts.push(Row {
+            kind: "code",
+            key: key.into(),
+            text: source.to_owned(),
+            ..Row::default()
+        });
+    }
+    parts
+}
+
+/// Markdown as rows, for replies, prompts and side answers alike.
+pub fn markdown_rows(source: &str, key: &str, breaks: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for block in markdown::blocks(source, breaks) {
         rows.push(match block {
             Block::Text {
                 markup,
@@ -381,6 +399,7 @@ fn reply(rows: &mut Vec<Row>, source: &str, key: &str) {
             },
         });
     }
+    rows
 }
 
 fn ended(rows: &mut Vec<Row>, message: &Value, key: String, show: &Show) {
@@ -515,6 +534,7 @@ pub fn rows_from(
                     kind: "prompt",
                     key: id.into(),
                     text: bounded(text(&message["text"])),
+                    parts: prompt_parts(&bounded(text(&message["text"])), id),
                     note: other.join(", "),
                     ..Row::default()
                 });
@@ -540,7 +560,7 @@ pub fn rows_from(
                     match text(&part["type"]) {
                         "text" if !text(&part["text"]).trim().is_empty() => {
                             group(&mut rows, &std::mem::take(&mut pending), show);
-                            reply(&mut rows, text(&part["text"]), &key);
+                            rows.extend(markdown_rows(text(&part["text"]), &key, false));
                         }
                         "tool" => pending.push((part, key)),
                         "reasoning" if !text(&part["text"]).trim().is_empty() => {

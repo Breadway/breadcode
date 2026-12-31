@@ -1,9 +1,9 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Button, Glyph, Meter, Mono, Navigation, Note, Press, Words } from "parts.slint";
-import { Do, Transcript, UiRow } from "transcript.slint";
+import { Do, Line, Part, Transcript, UiRow } from "transcript.slint";
 
-export { Theme, Do, UiRow }
+export { Theme, Do, Part, UiRow }
 
 export struct Tab {
     id: string,
@@ -442,6 +442,52 @@ component Burst inherits Rectangle {
     }
 }
 
+// A light that travels the edge of a box at one speed, straights and corners
+// alike, so that there is nowhere for it to jump.
+component Comet inherits Rectangle {
+    in property <length> radius;
+    property <length> r: max(1px, radius - 1px);
+    property <length> w: self.width - 2px;
+    property <length> h: self.height - 2px;
+    property <length> across: max(0px, w - 2 * r);
+    property <length> down: max(0px, h - 2 * r);
+    property <length> bend: r * 1.5708;
+    property <length> round: max(1px, 2 * across + 2 * down + 4 * bend);
+    property <float> head: mod(animation-tick(), Motion.lap) / Motion.lap;
+
+    pure function at(d: length) -> { x: length, y: length } {
+        if (d < across) { return { x: r + d, y: 0px }; }
+        if (d < across + bend) {
+            return { x: w - r + r * sin((d - across) / bend * 90deg), y: r - r * cos((d - across) / bend * 90deg) };
+        }
+        if (d < across + bend + down) { return { x: w, y: r + d - across - bend }; }
+        if (d < across + 2 * bend + down) {
+            return { x: w - r + r * cos((d - across - bend - down) / bend * 90deg), y: h - r + r * sin((d - across - bend - down) / bend * 90deg) };
+        }
+        if (d < 2 * across + 2 * bend + down) { return { x: w - r - (d - across - 2 * bend - down), y: h }; }
+        if (d < 2 * across + 3 * bend + down) {
+            return { x: r - r * sin((d - 2 * across - 2 * bend - down) / bend * 90deg), y: h - r + r * cos((d - 2 * across - 2 * bend - down) / bend * 90deg) };
+        }
+        if (d < 2 * across + 3 * bend + 2 * down) { return { x: 0px, y: h - r - (d - 2 * across - 3 * bend - down) }; }
+        return { x: r - r * cos((d - 2 * across - 3 * bend - 2 * down) / bend * 90deg), y: r - r * sin((d - 2 * across - 3 * bend - 2 * down) / bend * 90deg) };
+    }
+
+    Rectangle {
+        border-radius: root.radius;
+        border-width: 2px;
+        border-color: Theme.accent.with-alpha(30%);
+    }
+    for i in 90: Rectangle {
+        property <length> along: mod(root.head * root.round - i * 2px + root.round, root.round);
+        property <{ x: length, y: length }> place: root.at(self.along);
+        width: 3px; height: 3px; border-radius: 1.5px;
+        x: 1px + self.place.x - self.width / 2;
+        y: 1px + self.place.y - self.height / 2;
+        background: Theme.accent.mix(Theme.fg, 75%);
+        opacity: 1 - i / 90;
+    }
+}
+
 component Composer inherits VerticalLayout {
     in property <length> available;
     in property <bool> suggesting;
@@ -555,14 +601,10 @@ component Composer inherits VerticalLayout {
         border-radius: Theme.input;
         background: input.has-focus ? Theme.raise2 : Theme.raise;
         border-width: 1px;
-        border-color: input.has-focus ? Theme.accent : Theme.line-rest;
+        border-color: input.has-focus && !(data.busy && ask.kind == "" && Motion.moves) ? Theme.accent : Theme.line-rest;
         animate background, border-color { duration: Motion.move; easing: ease-out; }
-        if data.busy && ask.kind == "" && Motion.moves: Rectangle {
-            border-radius: Theme.input;
-            border-width: 2px;
-            border-color: Theme.accent;
-            // A whole sine, so it has no point where it starts again.
-            opacity: 0.55 + 0.45 * sin(animation-tick() / (Motion.wave * 2) * 360deg);
+        if data.busy && ask.kind == "" && Motion.moves: Comet {
+            radius: Theme.input;
         }
         VerticalLayout {
             padding: Theme.base;
@@ -711,7 +753,12 @@ export component Main inherits Window {
     in property <image> picture;
     in property <string> shell-output;
     in property <string> aside-question;
-    in property <styled-text> aside-answer;
+    in property <[UiRow]> aside-rows;
+    in property <[UiRow]> aside-asked;
+    in property <string> aside-status;
+    in property <string> aside-position;
+    in property <bool> aside-older;
+    in property <bool> aside-newer;
     property <bool> pulse: false;
     in-out property <string> query <=> search.text;
     in-out property <string> draft <=> composer.text;
@@ -757,7 +804,8 @@ export component Main inherits Window {
     property <float> listed;
     changed dialog => {
         dialog-in = dialog != "" ? 1 : 0;
-        listed = dialog-in;
+        // Not from dialog-in, which has only just started to move from 0.
+        listed = dialog != "" ? 1 : 0;
     }
     animate listed { duration: root.dialog != "" ? Motion.turn : 0ms; easing: ease-out; }
     property <float> welcome;
@@ -1175,31 +1223,39 @@ export component Main inherits Window {
                         vertical-stretch: 1;
                         spacing: Theme.base;
                         Rectangle {
+                            // As tall as the question, and no taller.
+                            height: min(180px, asked.preferred-height);
                             background: Theme.raise;
                             border-radius: Theme.card;
-                            VerticalLayout {
-                                padding: Theme.wider;
-                                Note { text: "Side question"; }
-                                Words { text: root.aside-question; wrap: word-wrap; color: Theme.fg; }
+                            ScrollView {
+                                VerticalLayout {
+                                    alignment: start;
+                                    asked := VerticalLayout {
+                                        padding-top: Theme.base;
+                                        padding-bottom: Theme.base;
+                                        HorizontalLayout {
+                                            padding-left: Theme.section;
+                                            Note { text: "Side question"; }
+                                        }
+                                        for row in root.aside-asked: Line { data: row; }
+                                    }
+                                }
                             }
                         }
-                        PagedView {
+                        if root.aside-status != "": VerticalLayout {
+                            vertical-stretch: 1;
+                            alignment: center;
+                            spacing: Theme.wider;
+                            HorizontalLayout { alignment: center; Working { height: 20px; } }
+                            Words { text: root.aside-status; horizontal-alignment: center; wrap: word-wrap; }
+                            Note { text: "You can close this and carry on. Type /btw to come back."; horizontal-alignment: center; wrap: word-wrap; }
+                        }
+                        if root.aside-status == "": PagedView {
                             by: root.dialog-by; step: root.dialog-step;
                             vertical-stretch: 1;
                             VerticalLayout {
-                                padding: Theme.tight;
-                                StyledText {
-                                    text: root.aside-answer;
-                                    width: 100%;
-                                    default-color: Theme.fg;
-                                    default-font-family: Theme.font;
-                                    default-font-size: Theme.reading;
-                                    link-color: Theme.accent;
-                                    selectable: true;
-                                    selection-background-color: Theme.accent;
-                                    selection-foreground-color: Theme.on;
-                                    link-clicked(url) => { Do.run("link", url); }
-                                }
+                                alignment: start;
+                                for row in root.aside-rows: Line { data: row; }
                             }
                         }
                         Note { text: "One-shot answer from the session's context. Not added to the conversation."; }
@@ -1234,6 +1290,10 @@ export component Main inherits Window {
                     if root.dialog == "shell" || root.dialog == "diff" || root.dialog == "aside": HorizontalLayout {
                         spacing: Theme.base;
                         Note { text: root.toast != "" ? root.toast : root.dialog == "shell" ? "Updates live while the shell is running" : root.dialog == "diff" ? "Session patch" : ""; overflow: elide; horizontal-stretch: 1; }
+                        if root.dialog == "aside" && root.aside-position != "": Note { text: root.aside-position; vertical-alignment: center; }
+                        if root.dialog == "aside" && root.aside-older: Button { layer: 2; text: "Older"; fill: true; clicked => { Do.run("aside-older", ""); } }
+                        if root.dialog == "aside" && root.aside-newer: Button { layer: 2; text: "Newer"; fill: true; clicked => { Do.run("aside-newer", ""); } }
+                        if root.dialog == "aside": Button { layer: 2; text: "Ask another"; fill: true; clicked => { Do.run("aside-new", ""); } }
                         if root.dialog == "diff": Button { layer: 2; text: "Copy diff"; clicked => { Do.run("copy-diff", ""); } }
                         Button { layer: 2; text: "Done"; primary: true; clicked => { Do.run("shut", ""); } }
                     }

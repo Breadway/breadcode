@@ -26,7 +26,7 @@ use slint::{
 };
 
 use crate::{
-    Active, Ask, Item, Limit, Main, NavRow, Prompt, Server, Sidebar, Tab, Todo, UiRow,
+    Active, Ask, Item, Limit, Main, NavRow, Part, Prompt, Server, Sidebar, Tab, Todo, UiRow,
     config::Config, integrations,
 };
 
@@ -154,6 +154,7 @@ pub struct App {
     detail: u8,
     rows: Vec<Row>,
     model_rows: Rc<VecModel<UiRow>>,
+    accent: String,
     pictures: HashMap<String, slint::Image>,
     dialog: Dialog,
     attached: Vec<(String, String)>,
@@ -181,9 +182,14 @@ pub struct App {
     collapsed: HashSet<String>,
     todos: HashMap<String, Vec<TodoItem>>,
     diff_text: String,
-    aside_question: String,
-    aside_answer: String,
-    btw_busy: bool,
+    /// Side questions already answered, by session.
+    asides: Asides,
+    /// The session, question and start of the one being answered.
+    aside_pending: Option<(String, String, Instant)>,
+    /// Which answer is shown; none is the one still being waited for.
+    aside_at: Option<usize>,
+    aside_failed: String,
+    aside_timer: slint::Timer,
     pending_forms: HashSet<String>,
     permission_details: HashMap<String, Option<String>>,
     waiting_epoch: u64,
@@ -293,8 +299,60 @@ fn decode_picture(uri: &str) -> Option<image::RgbaImage> {
     )
 }
 
-fn rich(markup: &str, plain: &str) -> StyledText {
-    StyledText::from_markdown(markup).unwrap_or_else(|_| StyledText::from_plain_text(plain))
+fn rich(markup: &str, plain: &str, accent: &str) -> StyledText {
+    StyledText::from_markdown(&markup.replace(breadcode_core::markdown::BOLD, accent))
+        .unwrap_or_else(|_| StyledText::from_plain_text(plain))
+}
+
+fn ui_part(row: &Row, accent: &str) -> Part {
+    let widths: Vec<i32> = row.table.widths.iter().map(|&w| i32::from(w)).collect();
+    Part {
+        kind: row.kind.into(),
+        text: row.text.as_str().into(),
+        styled: if row.kind == "text" {
+            rich(&row.markup, &row.text, accent)
+        } else {
+            StyledText::default()
+        },
+        note: row.note.as_str().into(),
+        indent: row.indent.into(),
+        cells: model_of(
+            row.table
+                .rows
+                .iter()
+                .map(|r| {
+                    model_of(
+                        r.iter()
+                            .map(|c| rich(&c.markup, &c.plain, accent))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        ),
+        total: widths.iter().sum(),
+        widths: model_of(widths),
+    }
+}
+
+fn ui_row(row: &Row, accent: &str) -> UiRow {
+    let part = ui_part(row, accent);
+    UiRow {
+        kind: part.kind,
+        key: row.key.as_str().into(),
+        text: part.text,
+        styled: part.styled,
+        title: row.title.as_str().into(),
+        note: part.note,
+        icon: row.icon.into(),
+        tone: row.tone.into(),
+        open: row.open,
+        indent: part.indent,
+        cells: part.cells,
+        widths: part.widths,
+        total: part.total,
+        parts: model_of(row.parts.iter().map(|p| ui_part(p, accent)).collect()),
+        ..UiRow::default()
+    }
 }
 
 fn model_of<T: Clone + 'static>(list: Vec<T>) -> ModelRc<T> {
@@ -461,6 +519,7 @@ impl App {
             detail,
             rows: Vec::new(),
             model_rows,
+            accent: String::new(),
             pictures: HashMap::new(),
             dialog: Dialog::default(),
             attached: Vec::new(),
@@ -486,9 +545,11 @@ impl App {
             collapsed: HashSet::new(),
             todos,
             diff_text: String::new(),
-            aside_question: String::new(),
-            aside_answer: String::new(),
-            btw_busy: false,
+            asides: read_state(&asides_file()).unwrap_or_default(),
+            aside_pending: None,
+            aside_at: None,
+            aside_failed: String::new(),
+            aside_timer: slint::Timer::default(),
             pending_forms: HashSet::new(),
             permission_details: HashMap::new(),
             waiting_epoch: 0,
@@ -1593,6 +1654,14 @@ impl App {
     }
 
     fn draw_rows(&mut self, incremental: bool) {
+        if let Some(ui) = self.ui.upgrade() {
+            let c = ui.global::<crate::Theme>().get_accent();
+            let accent = format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue());
+            if accent != self.accent {
+                self.accent = accent;
+                self.rows.clear();
+            }
+        }
         let open = self.here.as_ref().and_then(|id| self.open.get(id));
         // Keep the immutable prefix in both Rust and Slint during token delivery.
         let (start, offset) =
@@ -1655,11 +1724,6 @@ impl App {
             if self.rows.get(n) == Some(row) {
                 continue;
             }
-            let styled = if row.kind == "text" {
-                rich(&row.markup, &row.text)
-            } else {
-                StyledText::default()
-            };
             let picture = if row.kind == "image" {
                 self.pictures.get(&row.key).cloned().unwrap_or_default()
             } else {
@@ -1675,26 +1739,8 @@ impl App {
             arrived |= fresh;
             let shown = UiRow {
                 fresh,
-                kind: row.kind.into(),
-                key: row.key.as_str().into(),
-                text: row.text.as_str().into(),
-                styled,
-                title: row.title.as_str().into(),
-                note: row.note.as_str().into(),
-                icon: row.icon.into(),
-                tone: row.tone.into(),
-                open: row.open,
-                indent: row.indent.into(),
                 picture,
-                cells: model_of(
-                    row.table
-                        .rows
-                        .iter()
-                        .map(|r| model_of(r.iter().map(|c| rich(&c.markup, &c.plain)).collect()))
-                        .collect(),
-                ),
-                widths: model_of(row.table.widths.iter().map(|&w| i32::from(w)).collect()),
-                total: row.table.widths.iter().map(|&w| i32::from(w)).sum(),
+                ..ui_row(row, &self.accent)
             };
             if n < self.model_rows.row_count() {
                 self.model_rows.set_row_data(n, shown);
@@ -1878,11 +1924,21 @@ impl App {
         let Some(id) = self.here.clone() else {
             return self.say("Open a session first");
         };
-        if self.btw_busy {
-            return self.say("Already asking a side question");
+        if self.aside_pending.is_some() {
+            self.say("Still answering the last side question");
+            return self.open_aside();
         }
-        self.btw_busy = true;
-        self.say("Asking a side question...");
+        self.aside_failed.clear();
+        self.aside_pending = Some((id.clone(), question.clone(), Instant::now()));
+        self.show_aside(None);
+        self.aside_timer
+            .start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+                with(|app| {
+                    if let Some(ui) = app.ui.upgrade() {
+                        app.draw_aside_status(&ui);
+                    }
+                })
+            });
         let prompt = format!(
             "The user asked a side question about the conversation so far. Answer directly and concisely in markdown from what you already know.\n\n{question}"
         );
@@ -1895,28 +1951,162 @@ impl App {
                 )
             },
             move |app, made| {
-                app.btw_busy = false;
-                if app.here.as_ref() != Some(&origin) {
-                    return app.say("Side question finished in another session");
+                let answer = text(&made["data"]["text"]).trim().to_owned();
+                if answer.is_empty() {
+                    return app.aside_done(&origin, Err("The model gave no side answer".into()));
                 }
-                let answer = text(&made["data"]["text"]).to_owned();
-                if answer.trim().is_empty() {
-                    return app.say("The model gave no side answer");
-                }
-                app.aside_question = question;
-                app.aside_answer = answer;
-                app.dialog = Dialog {
-                    kind: "aside",
-                    title: "/btw".into(),
-                    ..Dialog::default()
-                };
-                app.show_dialog();
+                app.aside_done(&origin, Ok(Aside { question, answer }));
             },
             |app, e| {
-                app.btw_busy = false;
-                app.say(&e.0);
+                let origin = app
+                    .aside_pending
+                    .as_ref()
+                    .map(|p| p.0.clone())
+                    .unwrap_or_default();
+                app.aside_done(&origin, Err(e.0));
             },
         );
+    }
+
+    fn aside_done(&mut self, session: &str, result: Result<Aside, String>) {
+        let waiting = self.dialog.kind == "aside"
+            && self.aside_at.is_none()
+            && self.here.as_deref() == Some(session);
+        self.aside_pending = None;
+        self.aside_timer.stop();
+        match result {
+            Ok(aside) => {
+                let kept = update_state(&asides_file(), |all: &mut Asides| {
+                    let list = all.entry(session.to_owned()).or_default();
+                    list.push(aside.clone());
+                    let extra = list.len().saturating_sub(30);
+                    list.drain(..extra);
+                });
+                match kept {
+                    Ok(all) => self.asides = all,
+                    Err(e) => {
+                        self.say(&format!("Could not keep the side answer: {e}"));
+                        self.asides
+                            .entry(session.to_owned())
+                            .or_default()
+                            .push(aside);
+                    }
+                }
+                if waiting {
+                    let last = self.asides.get(session).map_or(0, Vec::len);
+                    self.show_aside(last.checked_sub(1));
+                } else {
+                    self.say("Side answer ready: type /btw to read it");
+                }
+            }
+            Err(e) => {
+                self.say(&e);
+                if waiting {
+                    self.aside_failed = e;
+                    self.show_aside(None);
+                }
+            }
+        }
+    }
+
+    fn show_aside(&mut self, at: Option<usize>) {
+        self.aside_at = at;
+        self.dialog = Dialog {
+            kind: "aside",
+            title: "/btw".into(),
+            ..Dialog::default()
+        };
+        self.show_dialog();
+    }
+
+    /// The one being answered, or the last one, or a place to ask the first.
+    fn open_aside(&mut self) {
+        let here = self.here.clone().unwrap_or_default();
+        if self.aside_pending.as_ref().is_some_and(|p| p.0 == here) {
+            return self.show_aside(None);
+        }
+        match self.asides.get(&here).map_or(0, Vec::len) {
+            0 => self.entry("Ask a side question", "", Entry::Aside),
+            n => {
+                self.aside_failed.clear();
+                self.show_aside(Some(n - 1));
+            }
+        }
+    }
+
+    fn step_aside(&mut self, newer: bool) {
+        let here = self.here.clone().unwrap_or_default();
+        let kept = self.asides.get(&here).map_or(0, Vec::len);
+        let pending = self.aside_pending.as_ref().is_some_and(|p| p.0 == here);
+        let at = self.aside_at.unwrap_or(kept);
+        let to = if newer { at + 1 } else { at.wrapping_sub(1) };
+        if to < kept {
+            self.show_aside(Some(to));
+        } else if to == kept && pending {
+            self.show_aside(None);
+        }
+    }
+
+    fn shown_aside(&self) -> Option<&Aside> {
+        self.asides.get(self.here.as_ref()?)?.get(self.aside_at?)
+    }
+
+    fn draw_aside(&self, ui: &Main) {
+        let (question, answer) = match self.shown_aside() {
+            Some(a) => (a.question.clone(), a.answer.clone()),
+            None => (
+                self.aside_pending
+                    .as_ref()
+                    .map(|p| p.1.clone())
+                    .unwrap_or_default(),
+                self.aside_failed.clone(),
+            ),
+        };
+        ui.set_aside_question(question.as_str().into());
+        ui.set_aside_asked(model_of(
+            view::markdown_rows(&question, "btw", true)
+                .iter()
+                .map(|r| ui_row(r, &self.accent))
+                .collect(),
+        ));
+        ui.set_aside_rows(model_of(
+            view::markdown_rows(&answer, "btw", false)
+                .iter()
+                .map(|r| ui_row(r, &self.accent))
+                .collect(),
+        ));
+        let here = self.here.clone().unwrap_or_default();
+        let kept = self.asides.get(&here).map_or(0, Vec::len);
+        let pending = self.aside_pending.as_ref().is_some_and(|p| p.0 == here);
+        let count = kept + usize::from(pending);
+        let at = self.aside_at.unwrap_or(kept);
+        ui.set_aside_older(at > 0 && count > 0);
+        ui.set_aside_newer(at + 1 < count);
+        ui.set_aside_position(if count > 1 {
+            format!("{} of {count}", (at + 1).min(count)).into()
+        } else {
+            SharedString::new()
+        });
+        self.draw_aside_status(ui);
+    }
+
+    fn draw_aside_status(&self, ui: &Main) {
+        let status = match &self.aside_pending {
+            Some((_, _, since)) if self.aside_at.is_none() => {
+                let model = Self::name_of(&self.models, &self.model_here());
+                let context = ui.get_sidebar().context.to_string();
+                let reading = match context.split_once(" of ") {
+                    Some((used, _)) if used != "0" => format!("{used} tokens of conversation"),
+                    _ => "the conversation".to_owned(),
+                };
+                format!(
+                    "{model} is reading {reading}\n{}s so far",
+                    since.elapsed().as_secs()
+                )
+            }
+            _ => String::new(),
+        };
+        ui.set_aside_status(status.into());
     }
 
     fn keep_last_reply(&mut self) {
@@ -2408,8 +2598,10 @@ impl App {
             "todos": ui.get_sidebar().todos.iter().map(|t| json!({"text": t.text.as_str(), "done": t.done})).collect::<Vec<_>>(),
             "files": ui.get_sidebar().files.iter().map(|f| json!({"path": f.id.as_str(), "text": f.text.as_str(), "note": f.note.as_str()})).collect::<Vec<_>>(),
             "diff_text": self.diff_text,
-            "aside_question": self.aside_question,
-            "aside_answer": self.aside_answer,
+            "aside_question": ui.get_aside_question().as_str(),
+            "aside_status": ui.get_aside_status().as_str(),
+            "aside_position": ui.get_aside_position().as_str(),
+            "aside_answer": self.shown_aside().map_or("", |a| a.answer.as_str()),
             "attached_names": ui.get_prompt().attached.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
             "config_picker": self.config.breadbin.picker,
             "font": ui.global::<crate::Theme>().get_font().to_string(),
@@ -2729,7 +2921,7 @@ impl App {
             let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
             if name == "btw" {
                 if args.trim().is_empty() {
-                    return self.entry("Ask a side question", "", Entry::Aside);
+                    return self.open_aside();
                 }
                 return self.ask_btw(args.trim());
             }
@@ -3191,11 +3383,9 @@ impl App {
         ui.set_dialog(self.dialog.kind.into());
         ui.set_shell_output(self.shell_output.as_str().into());
         ui.set_diff_lines(model_of(diff_lines(&self.diff_text)));
-        ui.set_aside_question(self.aside_question.as_str().into());
-        ui.set_aside_answer(
-            StyledText::from_markdown(&self.aside_answer)
-                .unwrap_or_else(|_| StyledText::from_plain_text(&self.aside_answer)),
-        );
+        if self.dialog.kind == "aside" {
+            self.draw_aside(&ui);
+        }
         self.record();
         match self.dialog.kind {
             "list" => ui.invoke_focus_dialog(),
@@ -3213,8 +3403,8 @@ impl App {
         self.shell_open = None;
         self.shell_output.clear();
         self.diff_text.clear();
-        self.aside_question.clear();
-        self.aside_answer.clear();
+        self.aside_at = None;
+        self.aside_failed.clear();
         self.show_dialog();
     }
 
@@ -3558,7 +3748,10 @@ impl App {
                     );
                 }
             }
-            "aside" => self.entry("Ask a side question", "", Entry::Aside),
+            "aside" => self.open_aside(),
+            "aside-older" => self.step_aside(false),
+            "aside-newer" => self.step_aside(true),
+            "aside-new" => self.entry("Ask a side question", "", Entry::Aside),
             "shell" => self.open_shell(arg),
             "subagent" => self.go(arg),
             "toggle" => {
@@ -4083,6 +4276,10 @@ impl App {
                     return true;
                 }
             }
+            if self.dialog.kind == "aside" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
+                self.step_aside(is(Key::RightArrow));
+                return true;
+            }
             if self.dialog.kind != "list" {
                 if self.dialog.kind == "guard" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
                     self.set_guard(if is(Key::LeftArrow) {
@@ -4403,15 +4600,33 @@ fn save_state(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 
 type Todos = HashMap<String, Vec<TodoItem>>;
 
-fn read_todos(path: &std::path::Path) -> std::io::Result<Todos> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Aside {
+    question: String,
+    answer: String,
+}
+
+type Asides = HashMap<String, Vec<Aside>>;
+
+fn asides_file() -> std::path::PathBuf {
+    tabs_file().with_file_name("btw.json")
+}
+
+fn read_state<T: serde::de::DeserializeOwned + Default>(
+    path: &std::path::Path,
+) -> std::io::Result<T> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Todos::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(e) => Err(e),
     }
 }
 
-fn update_todos(path: &std::path::Path, edit: impl FnOnce(&mut Todos)) -> std::io::Result<Todos> {
+/// Read, change and write under a lock, so that other windows are not undone.
+fn update_state<T: Serialize + serde::de::DeserializeOwned + Default>(
+    path: &std::path::Path,
+    edit: impl FnOnce(&mut T),
+) -> std::io::Result<T> {
     use std::os::unix::fs::DirBuilderExt;
     let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::DirBuilder::new()
@@ -4421,13 +4636,21 @@ fn update_todos(path: &std::path::Path, edit: impl FnOnce(&mut Todos)) -> std::i
     // Atomic replacement changes the file inode. Lock the stable directory instead.
     let lock = std::fs::File::open(folder)?;
     lock.lock()?;
-    let mut todos = read_todos(path)?;
-    edit(&mut todos);
+    let mut state = read_state(path)?;
+    edit(&mut state);
     save_state(
         path,
-        &serde_json::to_vec(&todos).map_err(std::io::Error::other)?,
+        &serde_json::to_vec(&state).map_err(std::io::Error::other)?,
     )?;
-    Ok(todos)
+    Ok(state)
+}
+
+fn read_todos(path: &std::path::Path) -> std::io::Result<Todos> {
+    read_state(path)
+}
+
+fn update_todos(path: &std::path::Path, edit: impl FnOnce(&mut Todos)) -> std::io::Result<Todos> {
+    update_state(path, edit)
 }
 
 fn load_todos() -> (Todos, Option<String>) {
