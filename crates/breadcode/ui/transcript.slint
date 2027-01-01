@@ -34,7 +34,7 @@ component Line inherits Rectangle {
             padding-top: 16px;
             padding-bottom: 6px;
             Rectangle {
-                border-radius: Theme.card;
+                border-radius: Theme.radius-card;
                 background: Theme.raise2;
                 border-width: 1px;
                 border-color: Theme.line-rest;
@@ -47,7 +47,7 @@ component Line inherits Rectangle {
                         wrap: word-wrap;
                         color: Theme.fg;
                         font-family: Theme.font;
-                        font-size: Theme.reading;
+                        font-size: Theme.text-clock;
                         selection-background-color: Theme.accent;
                         selection-foreground-color: Theme.on;
                     }
@@ -64,7 +64,7 @@ component Line inherits Rectangle {
             if data.note != "": Words {
                 text: data.note;
                 color: Theme.mute;
-                font-size: Theme.reading;
+                font-size: Theme.text-clock;
                 vertical-alignment: top;
                 min-width: 16px;
             }
@@ -72,7 +72,7 @@ component Line inherits Rectangle {
                 text: data.styled;
                 default-color: Theme.fg;
                 default-font-family: Theme.font;
-                default-font-size: Theme.reading;
+                default-font-size: Theme.text-clock;
                 link-color: Theme.accent;
                 selectable: true;
                 selection-background-color: Theme.accent;
@@ -87,7 +87,7 @@ component Line inherits Rectangle {
             padding-right: 16px;
             padding-top: 14px;
             padding-bottom: 4px;
-            Words { text: data.text; font-size: Theme.heading; color: Theme.accent; wrap: word-wrap; }
+            Words { text: data.text; font-size: Theme.text-heading; color: Theme.accent; wrap: word-wrap; }
         }
         if data.kind == "code": VerticalLayout {
             padding-left: 16px;
@@ -95,7 +95,7 @@ component Line inherits Rectangle {
             padding-top: 4px;
             padding-bottom: 6px;
             Rectangle {
-                border-radius: Theme.card;
+                border-radius: Theme.radius-card;
                 background: Theme.raise;
                 VerticalLayout {
                     padding: 12px;
@@ -105,7 +105,7 @@ component Line inherits Rectangle {
                         wrap: word-wrap;
                         color: Theme.fg;
                         font-family: Theme.mono;
-                        font-size: Theme.label;
+                        font-size: Theme.text-label;
                         selection-background-color: Theme.accent;
                         selection-foreground-color: Theme.on;
                     }
@@ -121,7 +121,7 @@ component Line inherits Rectangle {
                 // No wider than the words need, when they are few.
                 property <length> wide: max(data.widths.length * 32px, min(root.width - 32px, data.total * 9px + data.widths.length * 24px));
                 width: self.wide;
-                border-radius: Theme.control;
+                border-radius: Theme.radius-control;
                 border-width: 1px;
                 border-color: Theme.line-rest;
                 clip: true;
@@ -139,7 +139,7 @@ component Line inherits Rectangle {
                                     text: cell;
                                     default-color: n == 0 ? Theme.accent : Theme.fg;
                                     default-font-family: Theme.font;
-                                    default-font-size: Theme.label;
+                                    default-font-size: Theme.text-label;
                                     link-color: Theme.accent;
                                     selectable: true;
                                     selection-background-color: Theme.accent;
@@ -155,7 +155,7 @@ component Line inherits Rectangle {
         }
         if data.kind == "group" || data.kind == "step" || data.kind == "ended": fold := Rectangle {
             height: 32px;
-            border-radius: Theme.control;
+            border-radius: Theme.radius-control;
             background: hover.has-hover || data.open ? Theme.raise : transparent;
             animate background { duration: 140ms; easing: ease-out; }
             property <color> ink: data.tone == 2 ? Theme.red : data.tone == 1 ? Theme.accent : Theme.mute;
@@ -202,7 +202,7 @@ component Line inherits Rectangle {
             padding-top: 3px;
             padding-bottom: 3px;
             Rectangle {
-                border-radius: Theme.card;
+                border-radius: Theme.radius-card;
                 background: whole.has-hover && data.kind == "command" ? Theme.raise.mix(Theme.raise2, 60%) : Theme.raise;
                 animate background { duration: 140ms; easing: ease-out; }
                 whole := Press {
@@ -236,7 +236,7 @@ component Line inherits Rectangle {
             Rectangle {
                 width: min(data.picture.width * 1px, min(640px, root.width - 48px));
                 height: data.picture.width > 0 ? self.width * data.picture.height / data.picture.width : 24px;
-                border-radius: Theme.control;
+                border-radius: Theme.radius-control;
                 clip: true;
                 Image { width: 100%; height: 100%; source: data.picture; image-fit: contain; }
                 Press { label: "Enlarge the image"; clicked => { Do.run("picture", data.key); } }
@@ -251,7 +251,7 @@ component Line inherits Rectangle {
             padding: 8px;
             Rectangle {
                 height: 30px;
-                border-radius: Theme.control;
+                border-radius: Theme.radius-control;
                 background: earlier.has-hover ? Theme.raise : transparent;
                 animate background { duration: 130ms; }
                 Note { text: "Load earlier messages"; horizontal-alignment: center; }
@@ -376,7 +376,7 @@ export component Transcript inherits Rectangle {
         y: parent.height - 42px;
         width: 140px;
         height: 30px;
-        border-radius: Theme.control;
+        border-radius: Theme.radius-control;
         background: jump.has-hover ? Theme.accent : Theme.raise2;
         animate background { duration: 150ms; }
         Words { text: "Jump to latest"; horizontal-alignment: center; color: jump.has-hover ? Theme.on : Theme.fg; }

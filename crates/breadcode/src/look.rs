@@ -1,119 +1,25 @@
-//! Colours: Knead's when it is there, or the wallpaper's.
-
-use std::{
-    env,
-    io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
-    path::PathBuf,
-};
+//! Colours and motion: Knead's when it is there, else the wallpaper's.
 
 use serde_json::Value;
-use slint::{Color, ComponentHandle};
+use slint::ComponentHandle;
 
 use crate::{Main, Theme};
 
-fn colour(value: &Value) -> Option<Color> {
-    let text = value.as_str()?;
-    if let Some(hex) = text.strip_prefix("rgba(").and_then(|t| t.strip_suffix(')')) {
-        let [r, g, b, a] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
-        return Some(Color::from_argb_u8(a, r, g, b));
-    }
-    let hex = text.strip_prefix('#').filter(|h| h.len() == 6)?;
-    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
-    Some(Color::from_rgb_u8(r, g, b))
-}
-
-fn is_light(c: Color) -> bool {
-    0.3 * f32::from(c.red()) + 0.59 * f32::from(c.green()) + 0.11 * f32::from(c.blue()) > 115.0
-}
-
 /// Use what Knead says about itself.
 pub fn from_knead(window: &Main, all: &Value) {
-    let theme = window.global::<Theme>();
-    macro_rules! take {
-        ($($name:literal $set:ident,)*) => {
-            $(if let Some(value) = colour(&all[$name]) { theme.$set(value); })*
-        };
-    }
-    take! {
-        "panel_colour" set_bg, "text_colour" set_fg, "active_border" set_accent,
-        "on_accent" set_on, "raise" set_raise, "raise2" set_raise2, "mute" set_mute,
-        "red" set_red, "amber" set_amber, "shade" set_shade, "line_rest" set_line_rest,
-    }
-    if let Some(bg) = colour(&all["panel_colour"]) {
-        theme.set_day(is_light(bg));
-    }
-    if let Some(font) = all["font"].as_str() {
-        theme.set_font(font.into());
-    }
+    bread_ui::apply_knead!(window.global::<Theme>(), all);
 }
 
+/// Use the wallpaper's colours when Knead is not running.
 pub fn from_wallpaper(window: &Main) {
-    let absolute = |name| {
-        env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let Some(cache) = absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))
+    let Some(all) = bread_ui::look::palette_path().and_then(|path| bread_ui::look::read_palette(&path))
     else {
         return;
     };
-    let text = std::fs::read(cache.join("bread/palette.json")).ok();
-    let Some(all) = text.and_then(|t| serde_json::from_slice::<Value>(&t).ok()) else {
-        return;
-    };
-    let theme = window.global::<Theme>();
-    if let (Some(bg), Some(fg)) = (
-        colour(&all["special"]["background"]),
-        colour(&all["special"]["foreground"]),
-    ) {
-        theme.set_bg(bg);
-        theme.set_fg(fg);
-        theme.set_day(is_light(bg));
-    }
-    if let Some(accent) = colour(&all["colors"]["color4"]) {
-        theme.set_accent(accent);
-        let ink = if is_light(accent) { 0x10 } else { 0xff };
-        theme.set_on(Color::from_rgb_u8(ink, ink, ink));
-    }
+    bread_ui::apply_wallpaper!(window.global::<Theme>(), all);
 }
 
 /// Follow Knead for as long as it runs. Returns false if it is not there.
 pub fn follow(tell: impl Fn(Value) + Send + 'static) -> bool {
-    // Not every program is started by Knead, but all know its display.
-    let guess = || {
-        let folder = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?);
-        let mut name = std::ffi::OsString::from("knead-");
-        name.push(env::var_os("WAYLAND_DISPLAY")?);
-        name.push(".sock");
-        Some(folder.join(name))
-    };
-    let Some(path) = env::var_os("KNEAD_SOCKET")
-        .map(PathBuf::from)
-        .or_else(guess)
-    else {
-        return false;
-    };
-    let Ok(mut stream) = UnixStream::connect(path) else {
-        return false;
-    };
-    // The answer to the first is the settings, and later ones come by themselves.
-    let asked = stream.write_all(b"{\"request\":\"settings\"}\n{\"request\":\"subscribe\"}\n");
-    if asked.is_err() {
-        return false;
-    }
-    std::thread::spawn(move || {
-        for (n, line) in BufReader::new(stream).lines().enumerate() {
-            let Some(mut said) = line
-                .ok()
-                .and_then(|l| serde_json::from_str::<Value>(&l).ok())
-            else {
-                return;
-            };
-            if n == 0 || said["event"] == "settings" {
-                tell(said["data"].take());
-            }
-        }
-    });
-    true
+    bread_ui::look::listen_knead(tell)
 }
