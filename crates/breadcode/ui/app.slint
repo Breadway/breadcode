@@ -124,7 +124,7 @@ component Dot inherits Rectangle {
     }
 }
 
-component Row inherits Rectangle {
+component CodeRow inherits Rectangle {
     in property <int> layer;
     in property <string> label;
     in property <bool> here;
@@ -278,7 +278,7 @@ component Aside inherits Rectangle {
                 VerticalLayout {
                     padding: Theme.space-base;
                     Words { text: "Subagents"; height: 28px; }
-                    for child in data.subagents: Row {
+                    for child in data.subagents: CodeRow {
                         layer: root.layer;
                         label: child.text;
                         clicked => { Do.run("session", child.id); }
@@ -329,7 +329,7 @@ component Aside inherits Rectangle {
                 transform-scale: 0.9 + 0.1 * Motion.stagger(root.progress, 6);
                 VerticalLayout {
                     padding: Theme.space-base;
-                    Row {
+                    CodeRow {
                         layer: root.layer;
                         label: "MCP servers";
                         clicked => { Do.run("mcp-fold", ""); }
@@ -342,7 +342,7 @@ component Aside inherits Rectangle {
                             Words { text: data.mcp-on; color: Theme.mute; }
                         }
                     }
-                    for server in data.mcp: Row {
+                    for server in data.mcp: CodeRow {
                         layer: root.layer;
                         label: server.name;
                         clicked => { Do.run("mcp", server.name); }
@@ -559,7 +559,7 @@ component Composer inherits VerticalLayout {
                         Button { text: "Always allow"; width: 120px; fill: true; clicked => { Do.run("reply", "always"); } }
                         Mono { text: ask.rule; horizontal-stretch: 1; vertical-alignment: center; }
                     }
-                    for choice[n] in ask.choices: Row {
+                    for choice[n] in ask.choices: CodeRow {
                         label: choice.text;
                         here: choice.on;
                         clicked => { Do.run("choose", choice.id); }
@@ -1079,7 +1079,7 @@ export component Main inherits Window {
                 x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
                 property <int> selected: root.suggestion;
                 changed selected => { self.content-y = clamp(self.content-y, -self.selected * 36px, self.visible-height - (self.selected + 1) * 36px); }
-                for option[n] in root.suggestions: Row {
+                for option[n] in root.suggestions: CodeRow {
                     opacity: Motion.stagger(root.suggestions-in, n);
                     width: results.visible-width; height: 36px;
                     here: n == root.suggestion;
