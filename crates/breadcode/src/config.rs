@@ -9,7 +9,7 @@ use std::{
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub window: Window,
     pub appearance: Appearance,
@@ -19,7 +19,7 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Window {
     /// The sessions and projects panel.
     pub sidebar: bool,
@@ -32,29 +32,30 @@ pub struct Window {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Appearance {
     /// A font family; empty keeps Knead's.
     pub font: String,
     pub mono: String,
+    pub reduced_motion: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Breadd {
     /// Tell breadd when a session starts, finishes or needs an answer.
     pub events: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Breadbin {
     /// Ask breadbin to choose files before falling back to typing a path.
     pub picker: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Breadpad {
     /// Keep replies as notes.
     pub notes: bool,
@@ -123,8 +124,24 @@ impl Config {
     /// stay in use.
     pub fn load_from(path: &Path) -> (Self, Option<String>) {
         match fs::read_to_string(path) {
-            Ok(text) => match toml::from_str(&text) {
-                Ok(config) => (config, None),
+            Ok(text) => match toml::from_str::<Self>(&text) {
+                Ok(config)
+                    if !matches!(
+                        config.window.detail.as_str(),
+                        "grouped" | "steps" | "every" | "open" | "opened"
+                    ) =>
+                {
+                    (
+                        Self::default(),
+                        Some("Invalid window.detail; kept defaults".into()),
+                    )
+                }
+                Ok(mut config) => {
+                    let w = &mut config.window;
+                    w.width = w.width.clamp(480, 16384);
+                    w.height = w.height.clamp(320, 16384);
+                    (config, None)
+                }
                 Err(e) => (
                     Self::default(),
                     Some(format!("Config kept its defaults: {e}")),
@@ -163,8 +180,8 @@ mod tests {
 
     #[test]
     fn a_partial_file_keeps_the_rest() {
-        let dir = env::temp_dir().join(format!("breadcode-config-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let dir = temporary.path();
         let path = dir.join("config.toml");
         fs::write(
             &path,
@@ -180,20 +197,25 @@ mod tests {
         assert_eq!(c.appearance.font, "Inter");
         assert!(!c.breadd.events);
         assert!(c.breadbin.picker);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_mistake_is_reported_and_defaults_stay() {
-        let dir = env::temp_dir().join(format!("breadcode-badcfg-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let dir = temporary.path();
         let path = dir.join("config.toml");
         fs::write(&path, "[window]\nwidth = \"wide\"\n").unwrap();
         let (c, err) = Config::load_from(&path);
         assert!(err.unwrap().contains("defaults"));
         assert_eq!(c.window.width, 1280);
+        for bad in ["unknown = true", "[window]\ndetail='invalid'"] {
+            fs::write(&path, bad).unwrap();
+            assert!(Config::load_from(&path).1.is_some());
+        }
+        fs::write(&path, "[window]\nwidth=0\nheight=9999999").unwrap();
+        let w = Config::load_from(&path).0.window;
+        assert_eq!((w.width, w.height), (480, 16384));
         let (_, gone) = Config::load_from(&dir.join("absent.toml"));
         assert!(gone.is_none());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

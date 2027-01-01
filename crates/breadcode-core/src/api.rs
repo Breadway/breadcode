@@ -50,6 +50,8 @@ impl Server {
     pub fn new(url: &str, password: &str) -> Self {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(120)))
+            .timeout_per_read(Some(Duration::from_secs(60)))
             .timeout_connect(Some(Duration::from_secs(5)))
             .build();
         Self {
@@ -78,10 +80,13 @@ impl Server {
         if let Some(server) = read().filter(Self::alive) {
             return Ok(server);
         }
-        Command::new("opencode")
-            .args(["service", "start"])
+        let status = Command::new("timeout")
+            .args(["-k", "2s", "20s", "opencode", "service", "start"])
             .output()
             .map_err(|e| Error(format!("could not start OpenCode: {e}")))?;
+        if !status.status.success() && !read().is_some_and(|s| s.alive()) {
+            return Err(Error(format!("OpenCode startup failed: {}", status.status)));
+        }
         read()
             .filter(Self::alive)
             .ok_or_else(|| Error("the OpenCode server is not answering".into()))
@@ -159,7 +164,12 @@ impl Server {
     /// Hand over every event until the stream ends or `hear` returns false.
     pub fn events(&self, mut hear: impl FnMut(Value) -> bool) -> Result<()> {
         let request = self.agent.get(format!("{}/api/event", self.url));
+        // The event stream is long lived. Bound idle reads, not its lifetime.
         let response = request
+            .config()
+            .timeout_global(None)
+            .timeout_recv_response(Some(Duration::from_secs(15)))
+            .build()
             .header("authorization", &self.auth)
             .call()
             .map_err(failed)?;

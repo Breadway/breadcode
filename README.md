@@ -12,6 +12,14 @@ service and real sessions.
   and usage limits. Click a running shell for live output, or a subagent for its
   session. Ctrl+X then L searches all sessions, and `/resume` (or `/sessions`)
   switches sessions too.
+  Below 1400 logical pixels, details open in a drawer. Below 1050, sessions
+  do too. Escape closes the drawer before acting on the conversation.
+- **Keyboard navigation:** Ctrl+Shift+X works as a leader even with a draft;
+  Ctrl+X remains available to cut text. Tab and Shift+Tab move between
+  controls, Enter or Space activates them, and Alt+A cycles agents. When a
+  question accepts typed answers, use Alt+1 through Alt+9 for choices. Enter
+  and Escape approve once or reject only with an empty, focused prompt and
+  no suggestions open.
 - **The transcript** folds steps, shows tool calls, diffs, images and Markdown,
   and follows new replies while you are at the bottom. Ctrl+X then V cycles
   folded, every step, or every step opened. Ctrl+X then D opens the changed
@@ -19,6 +27,7 @@ service and real sessions.
 - **The prompt** grows as you write. `/` lists commands and skills, `@` searches
   files (`@path` mention), `!` runs a shell command. `/btw question` asks a
   side question from the session context without adding to the conversation.
+  Plain `/btw` reopens earlier answers, and Left and Right step through them.
   `/jev-mode autonomous|supervised` changes the guard mode. Enter steers the
   turn at the next model call; Shift+Enter starts a new line. Ctrl+B puts active
   foreground tools in the background. Ctrl+V pastes a clipboard image or copied
@@ -42,6 +51,7 @@ service and real sessions.
   [appearance]
   font = ""               # empty keeps Knead's font
   mono = ""
+  reduced_motion = false  # true disables transitions and pulsing indicators
 
   [breadd]
   events = true
@@ -52,6 +62,14 @@ service and real sessions.
   [breadpad]
   notes = true
   ```
+
+Breadcode follows Knead's live colours, type, spacing, corners and motion.
+Without Knead, `bread-theme` supplies the BOS dark surfaces, wallpaper accent
+and contrasting button text. Motion follows Knead's usual,
+calm, quick, bouncy or none setting. Instant mode also disables animations.
+While a reply runs, a light travels round the prompt,
+and a turn that succeeds ends in confetti. `reduced_motion = true` turns all of
+it off.
 
 Run `cargo test --locked` for the unit tests. After `cargo build --locked`, run
 `scripts/test-window.sh` for the native window test. It needs Linux user and
@@ -126,3 +144,11 @@ appearance settings, in `~/.config/breadcode/config.toml`.
   automatically.
 - Test windows use a private headless session, not a live one.
 - Nothing is sent anywhere except the OpenCode server the user chose.
+
+## License
+
+The source code in this repository is licensed under the MIT License; see
+[LICENSE](LICENSE).
+
+Third-party components and their licences are listed in
+[THIRD_PARTY.md](THIRD_PARTY.md).

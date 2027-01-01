@@ -39,12 +39,24 @@ impl Asks {
         session
     }
 
-    /// What the server says is waiting, added to what has been heard.
-    pub fn load(&mut self, permissions: &[Value], forms: &[Value]) {
-        permissions
-            .iter()
-            .for_each(|p| add(&mut self.permissions, p));
-        forms.iter().for_each(|f| add(&mut self.forms, f));
+    /// A failed endpoint says nothing about its pending requests.
+    pub fn reconcile(
+        &mut self,
+        belongs: impl Fn(&str) -> bool,
+        permissions: Option<Vec<Value>>,
+        forms: Option<Vec<Value>>,
+    ) {
+        for (list, snapshot) in [
+            (&mut self.permissions, permissions),
+            (&mut self.forms, forms),
+        ] {
+            if let Some(rows) = snapshot {
+                list.retain(|p| !p["sessionID"].as_str().is_some_and(&belongs));
+                for row in rows {
+                    add(list, &row);
+                }
+            }
+        }
     }
 
     /// Returns true if something changed.
@@ -123,9 +135,30 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_prunes_only_successful_scopes() {
+        let mut asks = Asks::default();
+        asks.reconcile(
+            |_| true,
+            Some(vec![
+                json!({"id":"a","sessionID":"x"}),
+                json!({"id":"b","sessionID":"y"}),
+            ]),
+            Some(vec![json!({"id":"c","sessionID":"x"})]),
+        );
+        asks.reconcile(|id| id == "x", Some(vec![]), None);
+        assert!(asks.permission("x").is_none());
+        assert!(asks.permission("y").is_some());
+        assert!(asks.form("x").is_some());
+    }
+
+    #[test]
     fn requests_go_when_their_session_stops() {
         let mut asks = Asks::default();
-        asks.load(&[], &[json!({"id": "frm_1", "sessionID": "ses_1"})]);
+        asks.reconcile(
+            |_| true,
+            None,
+            Some(vec![json!({"id": "frm_1", "sessionID": "ses_1"})]),
+        );
         assert!(asks.apply(
             &json!({"type": "session.execution.interrupted", "data": {"sessionID": "ses_1"}})
         ));

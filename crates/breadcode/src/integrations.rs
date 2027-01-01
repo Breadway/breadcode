@@ -3,7 +3,7 @@
 
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::{ffi::OsStringExt, net::UnixStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -61,13 +61,14 @@ pub fn tell(event: &str, data: Value) {
         let Ok(mut stream) = UnixStream::connect(path) else {
             return;
         };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
         let params =
             json!({ "source": "code", "kind": format!("bread.code.{event}"), "data": data });
         let line = json!({ "id": "1", "method": "emit", "params": params });
         let _ = writeln!(stream, "{line}");
         let mut reply = String::new();
-        let _ = BufReader::new(stream).read_line(&mut reply);
+        let _ = BufReader::new(stream.take(65536)).read_line(&mut reply);
     });
 }
 
@@ -156,12 +157,18 @@ pub fn keep_note(body: &str, kind: &str) -> Result<PathBuf, String> {
         fs::create_dir_all(folder).map_err(|e| format!("Could not reach breadpad's notes: {e}"))?;
     }
     let note = new_note(body, kind);
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mut file = fs::OpenOptions::new()
         .create(true)
+        .mode(0o600)
         .append(true)
         .open(&path)
         .map_err(|e| format!("Could not write the note: {e}"))?;
-    writeln!(file, "{note}").map_err(|e| format!("Could not write the note: {e}"))?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|e| e.to_string())?;
+    file.lock().map_err(|e| e.to_string())?;
+    file.write_all(format!("{note}\n").as_bytes())
+        .map_err(|e| format!("Could not write the note: {e}"))?;
     Ok(path)
 }
 
@@ -240,13 +247,12 @@ mod tests {
 
     #[test]
     fn lists_take_uris_and_plain_paths() {
-        let dir = env::temp_dir().join(format!("breadcode-list-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let dir = temporary.path();
         let file = dir.join("one.txt");
         fs::write(&file, "x").unwrap();
         let listed = paths_in_list(&format!("file://{}\n{}\n", file.display(), file.display()));
         assert_eq!(listed, vec![file.clone(), file.clone()]);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

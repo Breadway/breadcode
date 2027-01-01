@@ -1,15 +1,20 @@
 //! One session as it is on the server, kept up to date by its events.
 
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 /// Messages in the server's own shape.
 #[derive(Default, Debug)]
 pub struct Session {
     pub id: String,
     pub messages: Vec<Value>,
+    // Delivered prompts and replies seen on the stream but not yet in a snapshot.
+    pending: HashSet<String>,
     /// Prompts sent while working, not yet taken up.
     pub queued: Vec<(String, String)>,
     pub running: bool,
+    /// Turns that have ended well while being watched.
+    pub wins: u32,
     /// Messages from this one on have been undone.
     pub reverted: Option<String>,
     /// Why the last turn did not end well, or why it is being tried again.
@@ -41,6 +46,7 @@ impl Session {
         let id = data["assistantMessageID"].as_str()?;
         let found = self.messages.iter().rposition(|m| m["id"] == id);
         let index = found.unwrap_or_else(|| {
+            self.pending.insert(id.to_owned());
             self.messages
                 .push(json!({"id": id, "type": "assistant", "time": {}, "content": []}));
             self.messages.len() - 1
@@ -52,6 +58,10 @@ impl Session {
     fn part<'a>(message: &'a mut Value, kind: &str, ordinal: u64) -> Option<&'a mut Value> {
         let content = message["content"].as_array_mut()?;
         let have = content.iter().filter(|p| p["type"] == kind).count() as u64;
+        // Tolerate gaps after reconnect, but never allocate an arbitrary ordinal.
+        if ordinal > have + 64 || ordinal >= 4096 {
+            return None;
+        }
         for _ in have..=ordinal {
             content.push(json!({"type": kind, "text": ""}));
         }
@@ -73,29 +83,78 @@ impl Session {
         content.get_mut(index)
     }
 
-    /// Take the server's copy. It is the truth about which messages there are,
-    /// but may not yet hold all that has been heard of one still arriving.
-    pub fn load(&mut self, mut messages: Vec<Value>) {
-        // What has started since the copy was made is kept. Ids run in order.
-        let newest = messages.last().map(|m| text(&m["id"]).to_owned());
-        let unseen: Vec<Value> = self
-            .messages
+    /// A background result can have an older ID than the reply it follows.
+    /// Match by identity, never sort the transcript or compare reply text.
+    pub fn load(&mut self, messages: Vec<Value>) {
+        self.load_page(messages, false);
+    }
+
+    /// Return whether an older, already loaded prefix was retained.
+    pub fn load_page(&mut self, mut page: Vec<Value>, has_older: bool) -> bool {
+        let mut seen = HashSet::new();
+        page.retain(|m| m["id"].as_str().is_none_or(|id| seen.insert(id.to_owned())));
+        let old = std::mem::take(&mut self.messages);
+        let known: HashMap<_, _> = old
             .iter()
-            .filter(|m| m["type"] == "assistant")
-            .filter(|m| newest.as_deref().is_some_and(|n| text(&m["id"]) > n))
-            .cloned()
+            .filter_map(|m| Some((m["id"].as_str()?, m)))
             .collect();
-        for new in &mut messages {
-            if new["type"] != "assistant" {
+        for m in &mut page {
+            if m["type"] == "assistant"
+                && let Some(previous) = known.get(text(&m["id"]))
+            {
+                keep_heard(previous, m);
+            }
+        }
+        let start = if has_older {
+            old.iter()
+                .position(|m| seen.contains(text(&m["id"])))
+                // Disjoint pages have an unknown gap. Start over at the new cursor.
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        self.pending.retain(|id| !seen.contains(id));
+        let mut tail = Vec::new();
+        for (n, m) in old.into_iter().enumerate() {
+            let id = text(&m["id"]);
+            if !seen.insert(id.to_owned()) {
                 continue;
             }
-            let Some(old) = self.messages.iter().find(|m| m["id"] == new["id"]) else {
-                continue;
-            };
-            keep_heard(old, new);
+            if self.pending.contains(id) {
+                tail.push(m);
+            } else if n < start {
+                self.messages.push(m);
+            }
         }
-        messages.extend(unseen);
-        self.messages = messages;
+        let retained = !self.messages.is_empty();
+        self.messages.extend(page);
+        self.messages.extend(tail);
+        retained
+    }
+
+    pub fn prepend(&mut self, mut page: Vec<Value>) {
+        let mut seen: HashSet<_> = self
+            .messages
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect();
+        page.retain(|m| m["id"].as_str().is_none_or(|id| seen.insert(id.to_owned())));
+        page.append(&mut self.messages);
+        self.messages = page;
+    }
+
+    pub fn restore_inbox(&mut self, items: &Value) {
+        let Some(items) = items.as_array() else {
+            return;
+        };
+        let mut queued = Vec::new();
+        for item in items.iter().filter(|i| i["type"] == "user") {
+            let Some(id) = item["id"].as_str().or_else(|| item["inboxID"].as_str()) else {
+                return;
+            };
+            queued.push((id.to_owned(), text(&item["payload"]["text"]).to_owned()));
+        }
+        self.queued = queued;
     }
 
     /// Apply an event of this session.
@@ -113,6 +172,9 @@ impl Session {
             | "session.execution.failed"
             | "session.execution.interrupted" => {
                 self.running = false;
+                if kind.ends_with("succeeded") {
+                    self.wins += 1;
+                }
                 if kind.ends_with("failed") {
                     self.trouble = text(&data["error"]["message"]).into();
                 }
@@ -131,8 +193,12 @@ impl Session {
                     .assistant(data)
                     .and_then(|m| Self::part(m, &part, ordinal))
                 {
-                    let whole = format!("{}{}", text(&p["text"]), text(&data["delta"]));
-                    p["text"] = whole.into();
+                    let delta = text(&data["delta"]);
+                    if let Value::String(whole) = &mut p["text"] {
+                        whole.push_str(delta);
+                    } else {
+                        p["text"] = delta.into();
+                    }
                 }
             }
             "session.text.ended" | "session.reasoning.ended" => {
@@ -197,6 +263,7 @@ impl Session {
                 if item["type"] != "user" {
                     return Change::Nothing;
                 }
+                self.queued.retain(|q| q.0 != text(&data["inboxID"]));
                 self.queued.push((
                     text(&data["inboxID"]).into(),
                     text(&item["payload"]["text"]).into(),
@@ -210,6 +277,7 @@ impl Session {
                     if let Some(said) = said
                         && !self.messages.iter().any(|m| m["id"] == id)
                     {
+                        self.pending.insert(id.to_owned());
                         self.messages
                             .push(json!({"id": id, "type": "user", "text": said, "time": {"created": at}}));
                         return Change::Updated;
@@ -265,11 +333,16 @@ fn keep_heard(old: &Value, new: &mut Value) {
     // A tool that was heard to end has not started again.
     for had in had.iter().filter(|p| p["type"] == "tool") {
         let done = |p: &Value| matches!(text(&p["state"]["status"]), "completed" | "error");
-        if let Some(new) = content.iter_mut().find(|p| p["id"] == had["id"])
-            && done(had)
-            && !done(new)
+        if !done(had) {
+            continue;
+        }
+        match content
+            .iter_mut()
+            .find(|p| p["type"] == "tool" && p["id"] == had["id"])
         {
-            *new = had.clone();
+            Some(new) if !done(new) => *new = had.clone(),
+            None => content.push(had.clone()),
+            _ => {}
         }
     }
     for kind in ["text", "reasoning"] {
@@ -299,6 +372,30 @@ pub fn about(event: &Value) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn disjoint_refresh_resets_history_and_accepts_missing_page() {
+        let mut s = Session::new("s");
+        s.load(vec![json!({"id":"a"})]);
+        assert!(!s.load_page(vec![json!({"id":"c"})], true));
+        s.prepend(vec![json!({"id":"a"}), json!({"id":"b"})]);
+        assert_eq!(
+            s.messages.iter().map(|m| &m["id"]).collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+    }
+
+    #[test]
+    fn reconnect_replaces_stale_queue_and_tolerates_replayed_events() {
+        let mut s = Session::new("s");
+        s.queued.push(("old".into(), "gone".into()));
+        let item = json!({"type":"user","id":"new","payload":{"text":"hello"}});
+        s.restore_inbox(&json!([item, {"type":"system"}]));
+        assert_eq!(s.queued, [("new".into(), "hello".into())]);
+        s.apply(&json!({"type":"session.inbox.enqueued","data":{"inboxID":"new","item":item}}));
+        assert_eq!(s.queued.len(), 1);
+        s.restore_inbox(&json!([]));
+        assert!(s.queued.is_empty());
+    }
     use super::*;
 
     fn event(kind: &str, data: Value) -> Value {
@@ -384,6 +481,51 @@ mod tests {
     }
 
     #[test]
+    fn completed_tool_survives_missing_part_and_bad_ordinal() {
+        let old = json!({"content":[{"type":"tool","id":"one","state":{"status":"completed"}}]});
+        let mut new = json!({"content":[]});
+        keep_heard(&old, &mut new);
+        assert!(Session::part(&mut new, "text", u64::MAX).is_none());
+        assert_eq!(old, new);
+    }
+    #[test]
+    fn late_background_result_does_not_replay_the_preceding_reply() {
+        let mut s = Session::new("s");
+        let reply = json!({"id":"m3","type":"assistant","content":[{"type":"text","text":"Same"}]});
+
+        let page = vec![
+            reply.clone(),
+            json!({"id":"m2","type":"idle"}),
+            json!({"id":"m1","type":"synthetic"}),
+        ];
+        s.messages = vec![reply];
+        s.apply(&event(
+            "session.text.delta",
+            json!({"assistantMessageID":"m4","delta":"Same"}),
+        ));
+        let later = s.messages[1].clone();
+        for _ in 0..3 {
+            s.load(page.clone());
+            assert_eq!(s.messages.len(), 4);
+            assert_eq!(s.messages[..3], page);
+            assert_eq!(s.messages[3], later);
+        }
+    }
+
+    #[test]
+    fn overlapping_pages_keep_server_order_and_the_live_copy() {
+        let mut s = Session::new("s");
+        let old = json!({"id":"z","type":"user"});
+        let reply = json!({"id":"a","type":"assistant","content":[{"type":"text","text":"hello"}]});
+        s.messages = vec![old.clone(), reply.clone()];
+        assert!(s.load_page(vec![reply.clone(), reply.clone()], true));
+        s.prepend(vec![
+            old.clone(),
+            json!({"id":"a","type":"assistant","content":[]}),
+        ]);
+        assert_eq!(s.messages, [old, reply]);
+    }
+    #[test]
     fn a_copy_that_is_behind_takes_nothing_back() {
         let mut s = Session::new("ses_1");
         run(
@@ -414,6 +556,50 @@ mod tests {
             Change::Reload
         );
         assert!(!s.running);
+    }
+
+    #[test]
+    fn empty_initial_snapshot_cannot_erase_first_delivery() {
+        let mut s = Session::new("s");
+        s.queued.push(("first".into(), "hello".into()));
+        s.apply(&event(
+            "session.inbox.delivered",
+            json!({"inboxID":"first"}),
+        ));
+        s.load(vec![]);
+        assert_eq!(s.messages[0]["text"], "hello");
+        s.load(vec![json!({"id":"first","type":"user","text":"hello"})]);
+        s.load(vec![]);
+        assert!(s.messages.is_empty());
+    }
+
+    #[test]
+    fn stale_refresh_between_delivery_and_reply_keeps_the_prompt() {
+        let mut s = Session::new("s");
+        let prior = json!({"type":"assistant","id":"m3","content":[]});
+        s.load(vec![prior.clone()]);
+        run(
+            &mut s,
+            &[
+                (
+                    "session.inbox.enqueued",
+                    json!({"inboxID":"m1","item":{"type":"user","payload":{"text":"resume"}}}),
+                ),
+                ("session.inbox.delivered", json!({"inboxID":"m1"})),
+                (
+                    "session.text.delta",
+                    json!({"assistantMessageID":"m4","delta":"Checking"}),
+                ),
+            ],
+        );
+        s.load_page(vec![prior.clone()], true);
+        assert_eq!(s.messages[1]["text"], "resume");
+        assert_eq!(s.messages[2]["content"][0]["text"], "Checking");
+        let canonical =
+            json!({"type":"user","id":"m1","text":"resume","files":[{"name":"image.png"}]});
+        s.load(vec![prior, canonical.clone()]);
+        assert_eq!(s.messages.len(), 3);
+        assert_eq!(s.messages[1], canonical);
     }
 
     #[test]

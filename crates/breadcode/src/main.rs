@@ -66,6 +66,13 @@ fn run(folder: Option<PathBuf>, session: Option<String>) -> Result<(), String> {
         app::with(|app| used = app.key(&key, control, alt, shift));
         used
     });
+    #[cfg(debug_assertions)]
+    if std::env::var_os("BREADCODE_STATE").is_some() {
+        ui.global::<Do>().set_testing(true);
+        ui.global::<Do>().on_active_position(|id, x, y| {
+            app::with(|app| app.active_position(id.to_string(), x, y))
+        });
+    }
     ui.on_accepts_transfer(|data| {
         data.has_file_paths() || data.has_image() || data.has_plain_text()
     });
@@ -74,6 +81,7 @@ fn run(folder: Option<PathBuf>, session: Option<String>) -> Result<(), String> {
     look::from_wallpaper(&ui);
     {
         let theme = ui.global::<Theme>();
+        theme.set_reduced_motion(config.appearance.reduced_motion);
         if !config.appearance.font.is_empty() {
             theme.set_font(config.appearance.font.as_str().into());
         }
@@ -82,9 +90,10 @@ fn run(folder: Option<PathBuf>, session: Option<String>) -> Result<(), String> {
         }
     }
     let weak = ui.as_weak();
+    let use_font = config.appearance.font.is_empty();
     look::follow(move |settings| {
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            look::from_knead(&ui, &settings);
+            look::from_knead(&ui, &settings, use_font);
             app::with(app::App::draw);
         });
     });
@@ -97,7 +106,20 @@ fn run(folder: Option<PathBuf>, session: Option<String>) -> Result<(), String> {
     ui.run().map_err(|e| e.to_string())
 }
 
+/// Let breadd know of a panic, so that the user can report it. The message stays
+/// out of it, since it can quote what the user has open.
+fn report_panics() {
+    use bread_utils::bug::panic::{Config, configure};
+    configure(Config {
+        app: "code".into(),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        socket: bread_shared::resolve_socket_path(),
+        include_message: false,
+    });
+}
+
 fn main() -> ExitCode {
+    report_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(args.as_slice(), [one] if one == "--help" || one == "-h") {
         println!("{USAGE}");

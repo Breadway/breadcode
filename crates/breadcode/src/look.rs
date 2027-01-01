@@ -1,16 +1,18 @@
-//! Colours and motion: Knead's when it is there, else the wallpaper's.
+//! Colours and motion: Knead's when it is there, then the wallpaper.
 
 use serde_json::Value;
 use slint::ComponentHandle;
 
 use crate::{Main, Theme};
 
-/// Use what Knead says about itself.
-pub fn from_knead(window: &Main, all: &Value) {
+pub fn from_knead(window: &Main, all: &Value, use_font: bool) {
+    let font = window.global::<Theme>().get_font();
     bread_ui::apply_knead!(window.global::<Theme>(), all);
+    if !use_font {
+        window.global::<Theme>().set_font(font);
+    }
 }
 
-/// Use the wallpaper's colours when Knead is not running.
 pub fn from_wallpaper(window: &Main) {
     let Some(all) = bread_ui::look::palette_path().and_then(|path| bread_ui::look::read_palette(&path))
     else {
@@ -19,7 +21,6 @@ pub fn from_wallpaper(window: &Main) {
     bread_ui::apply_wallpaper!(window.global::<Theme>(), all);
 }
 
-/// Follow Knead for as long as it runs. Returns false if it is not there.
 pub fn follow(tell: impl Fn(Value) + Send + 'static) -> bool {
     bread_ui::look::listen_knead(tell)
 }

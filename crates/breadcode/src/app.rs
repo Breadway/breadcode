@@ -26,7 +26,7 @@ use slint::{
 };
 
 use crate::{
-    Active, Ask, Item, Limit, Main, NavRow, Prompt, Server, Sidebar, Tab, Theme, Todo, UiRow,
+    Active, Ask, Item, Limit, Main, NavRow, Part, Prompt, Server, Sidebar, Tab, Todo, UiRow,
     config::Config, integrations,
 };
 
@@ -44,6 +44,9 @@ const PAGE: usize = 200;
 #[derive(Default)]
 struct Open {
     session: Session,
+    inbox_request: Option<std::sync::Arc<()>>,
+    inbox_stale: bool,
+    history_request: Option<std::sync::Arc<()>>,
     /// Where the messages before these are.
     older: Option<String>,
     loaded: bool,
@@ -92,7 +95,31 @@ enum Act {
     Jump(String),
 }
 
+#[derive(Default)]
+struct Refreshes {
+    running: HashSet<&'static str>,
+    dirty: HashSet<&'static str>,
+}
+
+impl Refreshes {
+    fn begin(&mut self, key: &'static str) -> bool {
+        if self.running.insert(key) {
+            true
+        } else {
+            self.dirty.insert(key);
+            false
+        }
+    }
+    fn finish(&mut self, key: &'static str) -> bool {
+        self.running.remove(key);
+        self.dirty.remove(key)
+    }
+}
+
 pub struct App {
+    catalogue_folder: Option<String>,
+    refreshes: Refreshes,
+    shell_refresh: slint::Timer,
     ui: slint::Weak<Main>,
     api: Api,
     config: Config,
@@ -127,6 +154,7 @@ pub struct App {
     detail: u8,
     rows: Vec<Row>,
     model_rows: Rc<VecModel<UiRow>>,
+    accent: String,
     pictures: HashMap<String, slint::Image>,
     dialog: Dialog,
     attached: Vec<(String, String)>,
@@ -134,26 +162,50 @@ pub struct App {
     drafts: HashMap<String, String>,
     history: Vec<String>,
     history_at: Option<usize>,
+    history_draft: String,
+    wide_panels: (bool, bool),
+    leader_timeout: slint::Timer,
+    selections: std::sync::mpsc::Sender<(String, Value)>,
+    todos_read_only: bool,
     suggestions: Vec<Item>,
     suggestion: usize,
     chosen: Vec<String>,
+    choice_field: Option<(String, usize)>,
     escaped: Option<Instant>,
+    #[cfg(debug_assertions)]
+    positions: HashMap<String, (f32, f32)>,
     leader: bool,
     sidebar: bool,
     sessions_open: bool,
     narrow: bool,
+    details_drawer: bool,
     collapsed: HashSet<String>,
     todos: HashMap<String, Vec<TodoItem>>,
     diff_text: String,
-    aside_question: String,
-    aside_answer: String,
-    btw_busy: bool,
+    /// Side questions already answered, by session.
+    asides: Asides,
+    /// The session, question and start of the one being answered.
+    aside_pending: Option<(String, String, Instant)>,
+    /// Which answer is shown; none is the one still being waited for.
+    aside_at: Option<usize>,
+    aside_failed: String,
+    aside_timer: slint::Timer,
+    pending_forms: HashSet<String>,
+    permission_details: HashMap<String, Option<String>>,
+    waiting_epoch: u64,
+    sending: HashSet<String>,
     suggest_files: bool,
     suggest_seq: u64,
     initial_session: Option<String>,
     dirty: bool,
+    streaming_only: bool,
+    image_queue: std::collections::VecDeque<String>,
+    decoding: Option<String>,
+    image_order: std::collections::VecDeque<String>,
+    zoom: Option<String>,
     toast_timer: slint::Timer,
     redraw_timer: slint::Timer,
+    settle_timer: slint::Timer,
     limits_timer: slint::Timer,
     tick_timer: slint::Timer,
 }
@@ -181,8 +233,126 @@ fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-fn rich(markup: &str, plain: &str) -> StyledText {
-    StyledText::from_markdown(markup).unwrap_or_else(|_| StyledText::from_plain_text(plain))
+fn sessions(api: &Api, filter: &str) -> api::Result<Vec<Value>> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut url = format!("/api/session?limit=200&order=desc{filter}");
+    loop {
+        let mut page = api.get(&url)?;
+        let next = page["cursor"]["next"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let Value::Array(rows) = page["data"].take() else {
+            return Err(api::Error("Invalid session page".into()));
+        };
+        out.extend(rows);
+        if next.is_empty() {
+            return Ok(out);
+        }
+        if !seen.insert(next.clone()) {
+            return Err(api::Error("Repeated session cursor".into()));
+        }
+        url = format!(
+            "/api/session?limit=200&order=desc{filter}&cursor={}",
+            api::escape(&next)
+        );
+    }
+}
+
+fn shell_command<'a>(p: &'a Value, messages: &'a [Value]) -> Option<&'a str> {
+    let source = &p["source"];
+    let command = p["metadata"]["command"]
+        .as_str()
+        .or_else(|| p["metadata"]["input"]["command"].as_str())
+        .or_else(|| {
+            let mid = source["messageID"].as_str()?;
+            let tid = source["id"].as_str()?;
+            messages.iter().find(|m| m["id"] == mid)?["content"]
+                .as_array()?
+                .iter()
+                .find(|v| v["name"] == "shell" && v["id"] == tid)?["state"]["input"]["command"]
+                .as_str()
+        })?;
+    (!command.trim().is_empty()).then_some(command)
+}
+
+fn decode_picture(uri: &str) -> Option<image::RgbaImage> {
+    let data = uri.split_once(',').map_or(uri, |u| u.1);
+    let bytes = BASE64_STANDARD.decode(data).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    Some(
+        if image.width() > 1200 || image.height() > 1200 {
+            image.thumbnail(1200, 1200)
+        } else {
+            image
+        }
+        .to_rgba8(),
+    )
+}
+
+fn rich(markup: &str, plain: &str, accent: &str) -> StyledText {
+    StyledText::from_markdown(&markup.replace(breadcode_core::markdown::BOLD, accent))
+        .unwrap_or_else(|_| StyledText::from_plain_text(plain))
+}
+
+fn ui_part(row: &Row, accent: &str) -> Part {
+    let widths: Vec<i32> = row.table.widths.iter().map(|&w| i32::from(w)).collect();
+    Part {
+        kind: row.kind.into(),
+        text: row.text.as_str().into(),
+        styled: if row.kind == "text" {
+            rich(&row.markup, &row.text, accent)
+        } else {
+            StyledText::default()
+        },
+        note: row.note.as_str().into(),
+        indent: row.indent.into(),
+        cells: model_of(
+            row.table
+                .rows
+                .iter()
+                .map(|r| {
+                    model_of(
+                        r.iter()
+                            .map(|c| rich(&c.markup, &c.plain, accent))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        ),
+        total: widths.iter().sum(),
+        widths: model_of(widths),
+    }
+}
+
+fn ui_row(row: &Row, accent: &str) -> UiRow {
+    let part = ui_part(row, accent);
+    UiRow {
+        kind: part.kind,
+        key: row.key.as_str().into(),
+        text: part.text,
+        styled: part.styled,
+        title: row.title.as_str().into(),
+        note: part.note,
+        icon: row.icon.into(),
+        tone: row.tone.into(),
+        open: row.open,
+        indent: part.indent,
+        cells: part.cells,
+        widths: part.widths,
+        total: part.total,
+        parts: model_of(row.parts.iter().map(|p| ui_part(p, accent)).collect()),
+        ..UiRow::default()
+    }
 }
 
 fn model_of<T: Clone + 'static>(list: Vec<T>) -> ModelRc<T> {
@@ -200,6 +370,37 @@ fn item(
         note: note.into(),
         ..Item::default()
     }
+}
+
+/// Drop a trailing reason code such as `(credential_quota)`.
+fn plain_status(status: &str) -> &str {
+    match status.rsplit_once(" (") {
+        Some((said, code)) if code.ends_with(')') && code.contains('_') => said,
+        _ => status,
+    }
+}
+
+// The first line is the file summary. Keep the original patch for copying.
+fn diff_lines(diff: &str) -> Vec<Item> {
+    let mut in_hunk = false;
+    diff.lines()
+        .enumerate()
+        .map(|(i, line)| {
+            let kind = if i == 0 {
+                "file"
+            } else if line.starts_with("@@") {
+                in_hunk = true;
+                "hunk"
+            } else if in_hunk && line.starts_with('+') {
+                "add"
+            } else if in_hunk && line.starts_with('-') {
+                "remove"
+            } else {
+                "context"
+            };
+            item(kind, line, "")
+        })
+        .collect()
 }
 
 fn now_ms() -> u64 {
@@ -270,7 +471,25 @@ impl App {
         let folder = std::env::current_dir()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| home());
+        let (selections, rx) = std::sync::mpsc::channel::<(String, Value)>();
+        let server = api.clone();
+        std::thread::spawn(move || {
+            for (path, body) in rx {
+                if let Err(e) = server.post(&path, &body) {
+                    back(move |app| {
+                        app.say(&e.0);
+                        app.load_list();
+                    });
+                }
+            }
+        });
+        let (todos, trouble) = load_todos();
         let app = App {
+            selections,
+            history_draft: String::new(),
+            wide_panels: (config.window.details, config.window.sidebar),
+            leader_timeout: slint::Timer::default(),
+            todos_read_only: trouble.is_some(),
             ui: ui.as_weak(),
             api,
             config,
@@ -300,41 +519,62 @@ impl App {
             detail,
             rows: Vec::new(),
             model_rows,
+            accent: String::new(),
             pictures: HashMap::new(),
             dialog: Dialog::default(),
             attached: Vec::new(),
             draft_files: HashMap::new(),
             drafts: HashMap::new(),
+            catalogue_folder: None,
+            refreshes: Refreshes::default(),
+            shell_refresh: slint::Timer::default(),
             history: Vec::new(),
             history_at: None,
             suggestions: Vec::new(),
             suggestion: 0,
             chosen: Vec::new(),
+            choice_field: None,
             escaped: None,
+            #[cfg(debug_assertions)]
+            positions: HashMap::new(),
             leader: false,
             sidebar: true,
             sessions_open: true,
             narrow: false,
+            details_drawer: false,
             collapsed: HashSet::new(),
-            todos: load_todos(),
+            todos,
             diff_text: String::new(),
-            aside_question: String::new(),
-            aside_answer: String::new(),
-            btw_busy: false,
+            asides: read_state(&asides_file()).unwrap_or_default(),
+            aside_pending: None,
+            aside_at: None,
+            aside_failed: String::new(),
+            aside_timer: slint::Timer::default(),
+            pending_forms: HashSet::new(),
+            permission_details: HashMap::new(),
+            waiting_epoch: 0,
+            sending: HashSet::new(),
             suggest_files: false,
             suggest_seq: 0,
             initial_session: session,
             dirty: false,
+            streaming_only: false,
+            image_queue: Default::default(),
+            decoding: None,
+            image_order: Default::default(),
+            zoom: None,
             toast_timer: slint::Timer::default(),
             redraw_timer: slint::Timer::default(),
+            settle_timer: slint::Timer::default(),
             limits_timer: slint::Timer::default(),
             tick_timer: slint::Timer::default(),
         };
-        let narrow = ui.window().size().width < 1100;
+        let narrow = ui.get_narrow();
         let app = {
             let mut app = app;
             app.narrow = narrow;
-            app.sidebar = !narrow && app.config.window.details;
+            app.details_drawer = ui.get_compact();
+            app.sidebar = !app.details_drawer && app.config.window.details;
             app.sessions_open = !narrow && app.config.window.sidebar;
             app
         };
@@ -357,6 +597,9 @@ impl App {
                 }
             });
             app.listen();
+            if let Some(e) = trouble {
+                app.say(&e);
+            }
             app.look_around();
             app.draw();
         });
@@ -368,10 +611,19 @@ impl App {
         work: impl FnOnce(&Api) -> api::Result<T> + Send + 'static,
         then: impl FnOnce(&mut App, T) + Send + 'static,
     ) {
+        self.request(work, then, |app, e| app.say(&e.0));
+    }
+
+    fn request<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Api) -> api::Result<T> + Send + 'static,
+        then: impl FnOnce(&mut App, T) + Send + 'static,
+        failed: impl FnOnce(&mut App, api::Error) + Send + 'static,
+    ) {
         let api = self.api.clone();
         std::thread::spawn(move || match work(&api) {
             Ok(answer) => back(move |app| then(app, answer)),
-            Err(e) => back(move |app| app.say(&e.0)),
+            Err(e) => back(move |app| failed(app, e)),
         });
     }
 
@@ -418,13 +670,46 @@ impl App {
         let ids: Vec<String> = self.open.keys().cloned().collect();
         for id in ids {
             self.load(&id);
+            self.restore_inbox(&id);
         }
     }
 
-    fn load_list(&self) {
+    // One worker per resource. A burst queues only one follow-up, even on failure.
+    fn refresh<T: Send + 'static>(
+        &mut self,
+        key: &'static str,
+        reload: fn(&mut App),
+        work: impl FnOnce(&Api) -> api::Result<T> + Send + 'static,
+        apply: impl FnOnce(&mut App, T) + Send + 'static,
+    ) {
+        if !self.refreshes.begin(key) {
+            return;
+        }
         self.ask(
+            move |api| Ok(work(api)),
+            move |app, result| {
+                let again = app.refreshes.finish(key);
+                if again && !matches!(key, "output" | "shells") {
+                    reload(app);
+                    return;
+                }
+                match result {
+                    Ok(value) => apply(app, value),
+                    Err(e) => app.say(&e.0),
+                }
+                if again && key == "shells" {
+                    reload(app);
+                }
+            },
+        );
+    }
+
+    fn load_list(&mut self) {
+        self.refresh(
+            "list",
+            Self::load_list,
             |api| {
-                let list = api.data("/api/session?limit=200&order=desc")?;
+                let list = sessions(api, "")?;
                 let active = api.data("/api/session/active")?;
                 Ok((list, active))
             },
@@ -433,7 +718,7 @@ impl App {
                     .as_object()
                     .map(|o| o.keys().cloned().collect())
                     .unwrap_or_default();
-                let all = list.as_array().cloned().unwrap_or_default();
+                let all = list;
                 app.sessions = all.clone();
                 for one in &all {
                     if let Some(parent) = one["parentID"].as_str() {
@@ -444,11 +729,12 @@ impl App {
                     .into_iter()
                     .filter(|s| s["parentID"].is_null())
                     .collect();
+                app.sync_folder();
                 crate::ipc::write_sessions(&app.list);
                 // Open the session asked for, or what was open before, once.
                 if !app.restored && app.tabs.is_empty() && app.here.is_none() {
                     app.restored = true;
-                    let known = |id: &String| app.list.iter().any(|s| s["id"] == id.as_str());
+                    let known = |id: &String| app.sessions.iter().any(|s| s["id"] == id.as_str());
                     let asked = app.initial_session.take().filter(known);
                     let mut kept: Vec<String> = kept_tabs().into_iter().filter(known).collect();
                     if kept.is_empty() {
@@ -472,45 +758,76 @@ impl App {
         );
     }
 
-    fn load_waiting(&self) {
+    fn load_waiting(&mut self) {
+        self.waiting_epoch += 1;
+        let epoch = self.waiting_epoch;
         let folder = self.folder_here();
-        self.ask(
+        self.refresh(
+            "waiting",
+            Self::load_waiting,
             move |api| {
                 // Each folder has its own pending requests.
                 let mut folders = vec![folder];
-                for s in api
-                    .data("/api/session?limit=50&order=desc")?
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                {
+                let mut locations = HashMap::new();
+                for s in sessions(api, "")? {
                     let at = text(&s["location"]["directory"]).to_owned();
                     if !folders.contains(&at) {
-                        folders.push(at);
+                        folders.push(at.clone());
                     }
+                    locations.insert(text(&s["id"]).to_owned(), at);
                 }
-                let (mut permissions, mut forms) = (Vec::new(), Vec::new());
-                for folder in folders.iter().take(12) {
-                    let at = api::at(folder);
-                    if let Ok(found) = api.data(&format!("/api/permission/request?{at}")) {
-                        permissions.extend(found.as_array().cloned().unwrap_or_default());
-                    }
-                    if let Ok(found) = api.data(&format!("/api/form?{at}")) {
-                        forms.extend(found.as_array().cloned().unwrap_or_default());
-                    }
+                let mut snapshots = Vec::new();
+                for folder in folders {
+                    let at = api::at(&folder);
+                    let get = |path: &str| {
+                        api.data(&format!("/api/{path}?{at}"))
+                            .ok()?
+                            .as_array()
+                            .cloned()
+                    };
+                    snapshots.push((folder, get("permission/request"), get("form")));
                 }
-                Ok((permissions, forms))
+                Ok((locations, snapshots))
             },
-            |app, (permissions, forms)| {
-                app.asks.load(&permissions, &forms);
+            move |app, (locations, snapshots)| {
+                if app.waiting_epoch != epoch {
+                    app.load_waiting();
+                    return;
+                }
+                for (folder, permissions, forms) in snapshots {
+                    app.asks
+                        .reconcile(|id| locations.get(id) == Some(&folder), permissions, forms);
+                }
+                app.permission_details.clear();
                 app.draw();
             },
         );
     }
 
-    fn load_catalogue(&self) {
-        let at = api::at(&self.folder_here());
-        self.ask(
+    fn sync_folder(&mut self) {
+        if self.catalogue_folder.as_ref() != Some(&self.folder_here()) {
+            self.shells.clear();
+            self.load_catalogue();
+            self.load_shells();
+        }
+    }
+
+    fn load_catalogue(&mut self) {
+        let folder = self.folder_here();
+        if self.catalogue_folder.as_ref() != Some(&folder) {
+            self.catalogue_folder = Some(folder.clone());
+            self.models.clear();
+            self.providers.clear();
+            self.agents.clear();
+            self.commands.clear();
+            self.skills.clear();
+            self.mcp.clear();
+            self.hide_suggestions();
+        }
+        let at = api::at(&folder);
+        self.refresh(
+            "catalogue",
+            Self::load_catalogue,
             move |api| {
                 let get = |what: &str| api.data(&format!("/api/{what}?{at}")).unwrap_or_default();
                 Ok([
@@ -523,7 +840,10 @@ impl App {
                     get("model/default"),
                 ])
             },
-            |app, [models, providers, agents, commands, skills, mcp, default]| {
+            move |app, [models, providers, agents, commands, skills, mcp, default]| {
+                if app.folder_here() != folder {
+                    return;
+                }
                 let list = |v: Value| v.as_array().cloned().unwrap_or_default();
                 app.models = list(models);
                 app.providers = list(providers)
@@ -554,7 +874,10 @@ impl App {
     }
 
     /// Subscription limits come from the usage-limits plugin and OpenCode.
-    fn load_limits(&self) {
+    fn load_limits(&mut self) {
+        if !self.refreshes.begin("limits") {
+            return;
+        }
         let api = self.api.clone();
         std::thread::spawn(move || {
             let mut all = Vec::new();
@@ -564,7 +887,10 @@ impl App {
             );
             let code = "import(process.argv[1]).then(m => m.collectLimits()).then(a => { console.log(JSON.stringify(a)); process.exit(0) })";
             if std::path::Path::new(&plugin).exists()
-                && let Ok(out) = Command::new("node").args(["-e", code, &plugin]).output()
+                && let Ok(out) = Command::new("timeout")
+                    .args(["-k", "2s", "20s", "node", "-e", code, &plugin])
+                    .output()
+                && out.status.success()
                 && let Ok(Value::Array(accounts)) = serde_json::from_slice(&out.stdout)
             {
                 for a in accounts {
@@ -575,7 +901,7 @@ impl App {
                             if status == "available" {
                                 String::new()
                             } else {
-                                status.to_owned()
+                                plain_status(status).to_owned()
                             },
                             text(&w["label"]).to_owned(),
                             w["resetAt"].as_u64(),
@@ -609,6 +935,7 @@ impl App {
                 }
             }
             back(move |app| {
+                app.refreshes.finish("limits");
                 app.limits = all
                     .into_iter()
                     .map(|(account, status, name, resets, left, first)| Limit {
@@ -681,6 +1008,45 @@ impl App {
             .find(|m| m["id"] == model["id"] && m["providerID"] == model["providerID"])
     }
 
+    fn restore_inbox(&mut self, id: &str) {
+        let Some(open) = self.open.get_mut(id) else {
+            return;
+        };
+        if open.inbox_request.is_some() {
+            open.inbox_stale = true;
+            return;
+        }
+        let ticket = std::sync::Arc::new(());
+        open.inbox_request = Some(ticket.clone());
+        let path = format!("/api/session/{id}/inbox");
+        let id = id.to_owned();
+        self.ask(
+            move |api| Ok(api.data(&path)),
+            move |app, result| {
+                let Some(open) = app.open.get_mut(&id) else {
+                    return;
+                };
+                if open
+                    .inbox_request
+                    .as_ref()
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &ticket))
+                {
+                    open.inbox_request = None;
+                    if std::mem::take(&mut open.inbox_stale) {
+                        return app.restore_inbox(&id);
+                    }
+                    let items = match result {
+                        Ok(items) => items,
+                        Err(e) => return app.say(&e.0),
+                    };
+                    open.session.restore_inbox(&items);
+                    app.draw_prompt();
+                    app.record();
+                }
+            },
+        );
+    }
+
     fn load(&mut self, id: &str) {
         let open = self.open.entry(id.to_owned()).or_insert_with(|| Open {
             session: Session::new(id),
@@ -700,9 +1066,7 @@ impl App {
                 let page = api.get(&format!(
                     "/api/session/{asked}/message?limit={PAGE}&order=desc"
                 ))?;
-                let children = api.data(&format!(
-                    "/api/session?parentID={asked}&limit=20&order=desc"
-                ))?;
+                let children = Value::Array(sessions(&api, &format!("&parentID={asked}"))?);
                 let guard = api
                     .rpc("jev-guard", "status", json!({"sessionID": asked}))
                     .ok();
@@ -773,8 +1137,8 @@ impl App {
     }
 
     /// Child sessions, grandchildren too.
-    fn descendants(&self, parent: &str) -> Vec<Value> {
-        let mut out: Vec<Value> = Vec::new();
+    fn descendants(&self, parent: &str) -> Vec<&Value> {
+        let mut out: Vec<&Value> = Vec::new();
         let mut roots = vec![parent.to_owned()];
         while let Some(up) = roots.pop() {
             for s in &self.sessions {
@@ -782,23 +1146,25 @@ impl App {
                     && !out.iter().any(|have| have["id"] == s["id"])
                 {
                     roots.push(text(&s["id"]).to_owned());
-                    out.push(s.clone());
+                    out.push(s);
                 }
             }
         }
         if out.is_empty()
             && let Some(open) = self.open.get(parent)
         {
-            out.extend(open.children.iter().cloned());
+            out.extend(open.children.iter());
         }
         out
     }
 
-    fn load_shells(&self) {
+    fn load_shells(&mut self) {
         let folder = self.folder_here();
         let at = api::at(&folder);
         let asked_folder = folder.clone();
-        self.ask(
+        self.refresh(
+            "shells",
+            Self::load_shells,
             move |api| api.data(&format!("/api/shell?{at}")),
             move |app, value| {
                 // A later session may have moved on to a different folder.
@@ -847,7 +1213,9 @@ impl App {
         };
         let at = api::at(&folder);
         let asked = id.clone();
-        self.ask(
+        self.refresh(
+            "output",
+            Self::load_shell_output,
             move |api| api.data(&format!("/api/shell/{}/output?{at}", api::escape(&asked))),
             move |app, data| {
                 if app.dialog.kind != "shell"
@@ -892,28 +1260,24 @@ impl App {
         let again = std::mem::take(&mut open.stale);
         let (info, mut page, children, guard) = match answer {
             Ok(found) => found,
-            Err(e) => return self.say(&e.0),
+            Err(e) => {
+                self.say(&e.0);
+                if again {
+                    self.load(id);
+                }
+                return;
+            }
         };
         let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
-        let full = messages.len() == PAGE;
         messages.reverse();
-        // Keep the earlier pages that were asked for.
-        let first = messages.first().map(|m| text(&m["id"]).to_owned());
-        let mut all: Vec<Value> = open
-            .session
-            .messages
-            .iter()
-            .filter(|m| first.as_deref().is_some_and(|f| text(&m["id"]) < f))
-            .cloned()
-            .collect();
-        if all.is_empty() {
-            open.older = page["cursor"]["next"]
-                .as_str()
-                .filter(|_| full)
-                .map(str::to_owned);
+        let next = page["cursor"]["next"]
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned);
+        if !open.session.load_page(messages, next.is_some()) {
+            open.history_request = None;
+            open.older = next;
         }
-        all.extend(messages);
-        open.session.load(all);
         open.session.reverted = info["revert"]["messageID"].as_str().map(str::to_owned);
         open.session.running = running;
         open.loaded = true;
@@ -932,6 +1296,7 @@ impl App {
             None if info["parentID"].is_null() => self.list.insert(0, info),
             None => self.list.push(info),
         }
+        self.sync_folder();
         if again {
             self.load(id);
         } else if self.here.as_deref() == Some(id) {
@@ -942,29 +1307,55 @@ impl App {
 
     fn earlier(&mut self) {
         let Some(id) = self.here.clone() else { return };
-        let Some(cursor) = self.open.get_mut(&id).and_then(|o| o.older.take()) else {
+        let Some(open) = self.open.get_mut(&id) else {
             return;
         };
+        let Some(cursor) = open.older.take() else {
+            return;
+        };
+        let ticket = std::sync::Arc::new(());
+        open.history_request = Some(ticket.clone());
         let asked = id.clone();
         self.ask(
             move |api| {
-                api.get(&format!(
+                let result = api.get(&format!(
                     "/api/session/{asked}/message?limit={PAGE}&cursor={}",
                     api::escape(&cursor)
-                ))
+                ));
+                Ok((cursor, result))
             },
-            move |app, mut page| {
+            move |app, (cursor, result)| {
                 let Some(open) = app.open.get_mut(&id) else {
                     return;
+                };
+                if !open
+                    .history_request
+                    .as_ref()
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(current, &ticket))
+                {
+                    return;
+                }
+                open.history_request = None;
+                let mut page = match result {
+                    Ok(page) if page["data"].is_array() => page,
+                    other => {
+                        open.older.get_or_insert(cursor);
+                        app.say(
+                            &other
+                                .err()
+                                .map_or_else(|| "Invalid message page".into(), |e| e.0),
+                        );
+                        app.draw();
+                        return;
+                    }
                 };
                 let mut messages = page["data"].take().as_array().cloned().unwrap_or_default();
                 open.older = page["cursor"]["next"]
                     .as_str()
-                    .filter(|_| messages.len() == PAGE)
+                    .filter(|c| !c.is_empty())
                     .map(str::to_owned);
                 messages.reverse();
-                messages.append(&mut open.session.messages);
-                open.session.messages = messages;
+                open.session.prepend(messages);
                 app.draw();
             },
         );
@@ -1022,6 +1413,16 @@ impl App {
             }
         }
         let asked = self.asks.apply(event);
+        if asked
+            || matches!(
+                kind,
+                "permission.replied" | "form.replied" | "form.cancelled"
+            )
+        {
+            self.waiting_epoch += 1;
+            self.permission_details
+                .retain(|id, _| self.asks.permissions.iter().any(|p| p["id"] == *id));
+        }
         let about = session::about(event).map(str::to_owned);
         if let Some(id) = &about {
             match kind {
@@ -1035,8 +1436,11 @@ impl App {
                     self.active.remove(id);
                     self.load_list();
                 }
+                "session.deleted" => {
+                    self.forget(id);
+                    self.load_list();
+                }
                 "session.created"
-                | "session.deleted"
                 | "session.renamed"
                 | "session.model.selected"
                 | "session.agent.selected"
@@ -1049,13 +1453,22 @@ impl App {
         }
         if matches!(
             kind,
-            "shell.created"
-                | "shell.exited"
-                | "shell.deleted"
-                | "experimental.job.updated"
-                | "session.tool.progress"
+            "shell.created" | "shell.exited" | "shell.deleted" | "experimental.job.updated"
         ) {
             self.load_shells();
+        } else if kind == "session.tool.progress" && !self.shell_refresh.running() {
+            self.shell_refresh.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(300),
+                || with(App::load_shells),
+            );
+        }
+        // A live inbox event can overtake a reconnect snapshot. Request a fresh one.
+        if kind.starts_with("session.inbox.")
+            && let Some(id) = &about
+            && self.open.get(id).is_some_and(|o| o.inbox_request.is_some())
+        {
+            self.restore_inbox(id);
         }
         let change = about
             .as_ref()
@@ -1071,6 +1484,22 @@ impl App {
         } else if change != Change::Nothing
             || about.is_some() && kind.starts_with("session.execution")
         {
+            let delta = matches!(kind, "session.text.delta" | "session.reasoning.delta");
+            if delta && about != self.here {
+                return;
+            }
+            let tail = delta
+                && self
+                    .here
+                    .as_ref()
+                    .and_then(|id| self.open.get(id))
+                    .is_some_and(|o| {
+                        o.session
+                            .messages
+                            .last()
+                            .is_some_and(|m| m["id"] == event["data"]["assistantMessageID"])
+                    });
+            self.streaming_only = tail && (!self.dirty || self.streaming_only);
             self.draw_soon();
         }
     }
@@ -1084,7 +1513,20 @@ impl App {
         self.redraw_timer.start(
             slint::TimerMode::SingleShot,
             Duration::from_millis(40),
-            || with(App::draw),
+            || {
+                with(|app| {
+                    if !app.dirty {
+                        return;
+                    }
+                    if app.streaming_only && app.ui.upgrade().is_some() {
+                        app.dirty = false;
+                        app.draw_rows(true);
+                        app.record();
+                    } else {
+                        app.draw();
+                    }
+                })
+            },
         );
     }
 
@@ -1103,30 +1545,83 @@ impl App {
         );
     }
 
-    fn picture(&mut self, key: &str) -> slint::Image {
-        if let Some(have) = self.pictures.get(key) {
-            return have.clone();
-        }
-        let decoded = self.image_data(key).and_then(|uri| {
-            let data = uri.split_once(',').map_or(uri.as_str(), |u| u.1);
-            let bytes = BASE64_STANDARD.decode(data).ok()?;
-            let image = image::load_from_memory(&bytes).ok()?;
-            let image = if image.width() > 1600 || image.height() > 1600 {
-                image.thumbnail(1600, 1600)
-            } else {
-                image
+    // Queue keys only. A single worker decodes the next visible bitmap; the
+    // model must release evicted handles too or the cache limit has no effect.
+    fn queue_image(&mut self, key: &str) {
+        if let Some(image) = self.pictures.get(key) {
+            if self.zoom.as_deref() == Some(key)
+                && let Some(ui) = self.ui.upgrade()
+            {
+                ui.set_picture(image.clone());
             }
-            .to_rgba8();
-            let buffer =
-                slint::SharedPixelBuffer::clone_from_slice(&image, image.width(), image.height());
-            Some(slint::Image::from_rgba8(buffer))
-        });
-        let image = decoded.unwrap_or_default();
-        self.pictures.insert(key.to_owned(), image.clone());
-        image
+            return;
+        }
+        if self.decoding.as_deref() != Some(key) && !self.image_queue.iter().any(|k| k == key) {
+            self.image_queue.push_back(key.to_owned());
+        }
+        self.decode_next();
     }
 
-    /// The data of the image a row stands for: "message#n" or "message:part#n".
+    fn decode_next(&mut self) {
+        if self.decoding.is_some() {
+            return;
+        }
+        while let Some(key) = self.image_queue.pop_front() {
+            let Some(uri) = self.image_data(&key) else {
+                continue;
+            };
+            self.decoding = Some(key.clone());
+            let session = self.here.clone();
+            std::thread::spawn(move || {
+                let decoded = decode_picture(&uri);
+                back(move |app| {
+                    app.decoding = None;
+                    if app.here == session {
+                        if let Some(bitmap) = decoded {
+                            let buffer = slint::SharedPixelBuffer::clone_from_slice(
+                                &bitmap,
+                                bitmap.width(),
+                                bitmap.height(),
+                            );
+                            let picture = slint::Image::from_rgba8(buffer);
+                            if app.image_order.len() >= 12
+                                && let Some(old) = app.image_order.pop_front()
+                            {
+                                app.pictures.remove(&old);
+                                app.set_bitmap(&old, slint::Image::default());
+                            }
+                            app.image_order.push_back(key.clone());
+                            app.pictures.insert(key.clone(), picture.clone());
+                            app.set_bitmap(&key, picture.clone());
+                            app.record();
+                            if app.zoom.as_ref() == Some(&key)
+                                && let Some(ui) = app.ui.upgrade()
+                            {
+                                ui.set_picture(picture);
+                            }
+                        } else {
+                            app.say("Could not decode image. Click to retry.");
+                        }
+                    }
+                    app.decode_next();
+                });
+            });
+            break;
+        }
+    }
+
+    fn set_bitmap(&self, key: &str, image: slint::Image) {
+        if let Some(n) = self
+            .rows
+            .iter()
+            .position(|r| r.kind == "image" && r.key == key)
+            && let Some(mut row) = self.model_rows.row_data(n)
+        {
+            row.picture = image;
+            self.model_rows.set_row_data(n, row);
+        }
+    }
+
     fn image_data(&self, key: &str) -> Option<String> {
         let (at, n) = key.rsplit_once('#')?;
         let n: usize = n.parse().ok()?;
@@ -1158,18 +1653,34 @@ impl App {
             )
     }
 
-    fn draw_rows(&mut self, ui: &Main) {
-        let accent = ui.global::<Theme>().get_accent();
-        let accent = format!(
-            "#{:02x}{:02x}{:02x}",
-            accent.red(),
-            accent.green(),
-            accent.blue()
-        );
+    fn draw_rows(&mut self, incremental: bool) {
+        if let Some(ui) = self.ui.upgrade() {
+            let c = ui.global::<crate::Theme>().get_accent();
+            let accent = format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue());
+            if accent != self.accent {
+                self.accent = accent;
+                self.rows.clear();
+            }
+        }
         let open = self.here.as_ref().and_then(|id| self.open.get(id));
+        // Keep the immutable prefix in both Rust and Slint during token delivery.
+        let (start, offset) =
+            open.filter(|o| incremental && o.session.reverted.is_none())
+                .and_then(|o| {
+                    let n = o
+                        .session
+                        .messages
+                        .iter()
+                        .rposition(|m| m["type"] == "user")?;
+                    let r = self.rows.iter().rposition(|r| {
+                        r.kind == "prompt" && o.session.messages[n]["id"] == r.key
+                    })?;
+                    Some((n, r))
+                })
+                .unwrap_or_default();
         let mut rows = Vec::new();
         if let Some(open) = open {
-            if open.older.is_some() {
+            if offset == 0 && open.older.is_some() {
                 rows.push(Row {
                     kind: "earlier",
                     ..Row::default()
@@ -1177,49 +1688,59 @@ impl App {
             }
             let show = Show {
                 open: &self.unfolded,
-                accent: &accent,
                 detail: self.detail,
             };
-            rows.extend(view::rows(&open.session, &show, &|m| {
+            rows.extend(view::rows_from(&open.session, start, &show, &|m| {
                 Self::name_of(&self.models, m)
             }));
+            // Identify the exact tool, even when several commands run in parallel.
+            if let Some(request) = self.asks.permission(&open.session.id) {
+                let source = &request["source"];
+                if let (Some(mid), Some(tid)) =
+                    (source["messageID"].as_str(), source["id"].as_str())
+                    && let Some(message) = open.session.messages.iter().find(|m| m["id"] == mid)
+                    && let Some(index) = message["content"]
+                        .as_array()
+                        .and_then(|parts| parts.iter().position(|p| p["id"] == tid))
+                {
+                    let key = format!("{mid}:{index}");
+                    for row in rows
+                        .iter_mut()
+                        .filter(|r| r.key == key && matches!(r.kind, "command" | "step"))
+                    {
+                        row.note = "Waiting for approval".into();
+                        row.tone = 1;
+                    }
+                }
+            }
         }
+        // What was not there a moment ago moves into place. A session being
+        // opened, or earlier messages being loaded, is not news.
+        let shown_before = self.model_rows.row_count();
+        let mut arrived = false;
         // Only what changed is replaced, so that the view stays where it is.
-        for (n, row) in rows.iter().enumerate() {
+        for (index, row) in rows.iter().enumerate() {
+            let n = offset + index;
             if self.rows.get(n) == Some(row) {
                 continue;
             }
-            let styled = if row.kind == "text" {
-                rich(&row.markup, &row.text)
-            } else {
-                StyledText::default()
-            };
             let picture = if row.kind == "image" {
-                self.picture(&row.key)
+                self.pictures.get(&row.key).cloned().unwrap_or_default()
             } else {
                 slint::Image::default()
             };
+            let fresh = shown_before > 0
+                && offset + rows.len() <= shown_before + 4
+                && n >= shown_before
+                && !self
+                    .rows
+                    .iter()
+                    .any(|old| old.key == row.key && old.kind == row.kind);
+            arrived |= fresh;
             let shown = UiRow {
-                kind: row.kind.into(),
-                key: row.key.as_str().into(),
-                text: row.text.as_str().into(),
-                styled,
-                title: row.title.as_str().into(),
-                note: row.note.as_str().into(),
-                icon: row.icon.into(),
-                tone: row.tone.into(),
-                open: row.open,
-                indent: row.indent.into(),
+                fresh,
                 picture,
-                cells: model_of(
-                    row.table
-                        .rows
-                        .iter()
-                        .map(|r| model_of(r.iter().map(|c| rich(&c.markup, &c.plain)).collect()))
-                        .collect(),
-                ),
-                widths: model_of(row.table.widths.iter().map(|&w| i32::from(w)).collect()),
-                total: row.table.widths.iter().map(|&w| i32::from(w)).sum(),
+                ..ui_row(row, &self.accent)
             };
             if n < self.model_rows.row_count() {
                 self.model_rows.set_row_data(n, shown);
@@ -1227,10 +1748,30 @@ impl App {
                 self.model_rows.push(shown);
             }
         }
-        while self.model_rows.row_count() > rows.len() {
+        while self.model_rows.row_count() > offset + rows.len() {
             self.model_rows.remove(self.model_rows.row_count() - 1);
         }
-        self.rows = rows;
+        self.rows.truncate(offset);
+        self.rows.extend(rows);
+        if arrived {
+            // Scrolling back makes a row anew, which must not move it again.
+            self.settle_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(600),
+                || with(App::settle_rows),
+            );
+        }
+    }
+
+    fn settle_rows(&mut self) {
+        for n in 0..self.model_rows.row_count() {
+            if let Some(mut row) = self.model_rows.row_data(n)
+                && row.fresh
+            {
+                row.fresh = false;
+                self.model_rows.set_row_data(n, row);
+            }
+        }
     }
 
     fn state_of(&self, id: &str) -> i32 {
@@ -1273,13 +1814,19 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn save_todos(&self) {
-        let path = todos_file();
-        if let Some(folder) = path.parent() {
-            let _ = std::fs::create_dir_all(folder);
+    fn edit_todos(&mut self, edit: impl FnOnce(&mut Vec<TodoItem>)) {
+        let Some(id) = self.here.clone() else {
+            return self.say("Start a session first");
+        };
+        if self.todos_read_only {
+            return self.say("Unable to save: repair todos.json first");
         }
-        if let Ok(text) = serde_json::to_string(&self.todos) {
-            let _ = std::fs::write(path, text);
+        match update_todos(&todos_file(), |todos| edit(todos.entry(id).or_default())) {
+            Ok(saved) => {
+                self.todos = saved;
+                self.draw();
+            }
+            Err(e) => self.say(&format!("Could not save todos: {e}")),
         }
     }
 
@@ -1352,23 +1899,19 @@ impl App {
     }
 
     fn add_todo(&mut self, text: &str) {
-        let Some(id) = self.here.clone() else {
-            return self.say("Start a session first");
-        };
         let text = text.trim();
         if text.is_empty() {
             return;
         }
-        let list = self.todos.entry(id).or_default();
-        let n = list.len() + 1;
-        let stamp = now_ms();
-        list.push(TodoItem {
-            id: format!("todo-{stamp}-{n}"),
-            text: text.to_owned(),
-            done: false,
+        self.edit_todos(|list| {
+            let n = list.len() + 1;
+            let stamp = now_ms();
+            list.push(TodoItem {
+                id: format!("todo-{stamp}-{n}"),
+                text: text.to_owned(),
+                done: false,
+            });
         });
-        self.save_todos();
-        self.draw();
     }
 
     /// `/btw`: one-shot answer from the session's context, not added to the
@@ -1381,15 +1924,26 @@ impl App {
         let Some(id) = self.here.clone() else {
             return self.say("Open a session first");
         };
-        if self.btw_busy {
-            return self.say("Already asking a side question");
+        if self.aside_pending.is_some() {
+            self.say("Still answering the last side question");
+            return self.open_aside();
         }
-        self.btw_busy = true;
-        self.say("Asking a side question...");
+        self.aside_failed.clear();
+        self.aside_pending = Some((id.clone(), question.clone(), Instant::now()));
+        self.show_aside(None);
+        self.aside_timer
+            .start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+                with(|app| {
+                    if let Some(ui) = app.ui.upgrade() {
+                        app.draw_aside_status(&ui);
+                    }
+                })
+            });
         let prompt = format!(
             "The user asked a side question about the conversation so far. Answer directly and concisely in markdown from what you already know.\n\n{question}"
         );
-        self.ask(
+        let origin = id.clone();
+        self.request(
             move |api| {
                 api.post(
                     &format!("/api/session/{id}/generate"),
@@ -1397,21 +1951,162 @@ impl App {
                 )
             },
             move |app, made| {
-                app.btw_busy = false;
-                let answer = text(&made["data"]["text"]).to_owned();
-                if answer.trim().is_empty() {
-                    return app.say("The model gave no side answer");
+                let answer = text(&made["data"]["text"]).trim().to_owned();
+                if answer.is_empty() {
+                    return app.aside_done(&origin, Err("The model gave no side answer".into()));
                 }
-                app.aside_question = question;
-                app.aside_answer = answer;
-                app.dialog = Dialog {
-                    kind: "aside",
-                    title: "/btw".into(),
-                    ..Dialog::default()
-                };
-                app.show_dialog();
+                app.aside_done(&origin, Ok(Aside { question, answer }));
+            },
+            |app, e| {
+                let origin = app
+                    .aside_pending
+                    .as_ref()
+                    .map(|p| p.0.clone())
+                    .unwrap_or_default();
+                app.aside_done(&origin, Err(e.0));
             },
         );
+    }
+
+    fn aside_done(&mut self, session: &str, result: Result<Aside, String>) {
+        let waiting = self.dialog.kind == "aside"
+            && self.aside_at.is_none()
+            && self.here.as_deref() == Some(session);
+        self.aside_pending = None;
+        self.aside_timer.stop();
+        match result {
+            Ok(aside) => {
+                let kept = update_state(&asides_file(), |all: &mut Asides| {
+                    let list = all.entry(session.to_owned()).or_default();
+                    list.push(aside.clone());
+                    let extra = list.len().saturating_sub(30);
+                    list.drain(..extra);
+                });
+                match kept {
+                    Ok(all) => self.asides = all,
+                    Err(e) => {
+                        self.say(&format!("Could not keep the side answer: {e}"));
+                        self.asides
+                            .entry(session.to_owned())
+                            .or_default()
+                            .push(aside);
+                    }
+                }
+                if waiting {
+                    let last = self.asides.get(session).map_or(0, Vec::len);
+                    self.show_aside(last.checked_sub(1));
+                } else {
+                    self.say("Side answer ready: type /btw to read it");
+                }
+            }
+            Err(e) => {
+                self.say(&e);
+                if waiting {
+                    self.aside_failed = e;
+                    self.show_aside(None);
+                }
+            }
+        }
+    }
+
+    fn show_aside(&mut self, at: Option<usize>) {
+        self.aside_at = at;
+        self.dialog = Dialog {
+            kind: "aside",
+            title: "/btw".into(),
+            ..Dialog::default()
+        };
+        self.show_dialog();
+    }
+
+    /// The one being answered, or the last one, or a place to ask the first.
+    fn open_aside(&mut self) {
+        let here = self.here.clone().unwrap_or_default();
+        if self.aside_pending.as_ref().is_some_and(|p| p.0 == here) {
+            return self.show_aside(None);
+        }
+        match self.asides.get(&here).map_or(0, Vec::len) {
+            0 => self.entry("Ask a side question", "", Entry::Aside),
+            n => {
+                self.aside_failed.clear();
+                self.show_aside(Some(n - 1));
+            }
+        }
+    }
+
+    fn step_aside(&mut self, newer: bool) {
+        let here = self.here.clone().unwrap_or_default();
+        let kept = self.asides.get(&here).map_or(0, Vec::len);
+        let pending = self.aside_pending.as_ref().is_some_and(|p| p.0 == here);
+        let at = self.aside_at.unwrap_or(kept);
+        let to = if newer { at + 1 } else { at.wrapping_sub(1) };
+        if to < kept {
+            self.show_aside(Some(to));
+        } else if to == kept && pending {
+            self.show_aside(None);
+        }
+    }
+
+    fn shown_aside(&self) -> Option<&Aside> {
+        self.asides.get(self.here.as_ref()?)?.get(self.aside_at?)
+    }
+
+    fn draw_aside(&self, ui: &Main) {
+        let (question, answer) = match self.shown_aside() {
+            Some(a) => (a.question.clone(), a.answer.clone()),
+            None => (
+                self.aside_pending
+                    .as_ref()
+                    .map(|p| p.1.clone())
+                    .unwrap_or_default(),
+                self.aside_failed.clone(),
+            ),
+        };
+        ui.set_aside_question(question.as_str().into());
+        ui.set_aside_asked(model_of(
+            view::markdown_rows(&question, "btw", true)
+                .iter()
+                .map(|r| ui_row(r, &self.accent))
+                .collect(),
+        ));
+        ui.set_aside_rows(model_of(
+            view::markdown_rows(&answer, "btw", false)
+                .iter()
+                .map(|r| ui_row(r, &self.accent))
+                .collect(),
+        ));
+        let here = self.here.clone().unwrap_or_default();
+        let kept = self.asides.get(&here).map_or(0, Vec::len);
+        let pending = self.aside_pending.as_ref().is_some_and(|p| p.0 == here);
+        let count = kept + usize::from(pending);
+        let at = self.aside_at.unwrap_or(kept);
+        ui.set_aside_older(at > 0 && count > 0);
+        ui.set_aside_newer(at + 1 < count);
+        ui.set_aside_position(if count > 1 {
+            format!("{} of {count}", (at + 1).min(count)).into()
+        } else {
+            SharedString::new()
+        });
+        self.draw_aside_status(ui);
+    }
+
+    fn draw_aside_status(&self, ui: &Main) {
+        let status = match &self.aside_pending {
+            Some((_, _, since)) if self.aside_at.is_none() => {
+                let model = Self::name_of(&self.models, &self.model_here());
+                let context = ui.get_sidebar().context.to_string();
+                let reading = match context.split_once(" of ") {
+                    Some((used, _)) if used != "0" => format!("{used} tokens of conversation"),
+                    _ => "the conversation".to_owned(),
+                };
+                format!(
+                    "{model} is reading {reading}\n{}s so far",
+                    since.elapsed().as_secs()
+                )
+            }
+            _ => String::new(),
+        };
+        ui.set_aside_status(status.into());
     }
 
     fn keep_last_reply(&mut self) {
@@ -1445,11 +2140,15 @@ impl App {
     }
 
     fn pick_attachments(&mut self) {
+        let here = self.here.clone();
         let folder = std::path::PathBuf::from(self.folder_here());
         self.say("Choosing files in Files");
         self.ask(
             move |_| Ok(integrations::pick_files(&folder, "Attach files")),
-            |app, picked| {
+            move |app, picked| {
+                if app.here != here {
+                    return app.say("Session changed; no files attached");
+                }
                 if let Some(paths) = picked
                     && !paths.is_empty()
                 {
@@ -1647,6 +2346,7 @@ impl App {
                 .map_or(provider, String::as_str)
                 .into(),
             guard: guard.into(),
+            wins: open.map_or(0, |o| o.session.wins as i32),
             busy: self
                 .here
                 .as_ref()
@@ -1664,6 +2364,15 @@ impl App {
 
     fn draw_asks(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        let field = self
+            .here
+            .as_ref()
+            .and_then(|id| self.asks.form(id))
+            .map(|form| (text(&form["id"]).to_owned(), self.chosen_field(form)));
+        if self.choice_field != field {
+            self.chosen.clear();
+            self.choice_field = field;
+        }
         let mut ask = Ask::default();
         if let Some(id) = &self.here {
             if let Some(p) = self.asks.permission(id) {
@@ -1685,29 +2394,48 @@ impl App {
                 let patch = p["metadata"]["diff"]
                     .as_str()
                     .or_else(|| p["metadata"]["patch"].as_str());
-                let command = self
+                let request = text(&p["id"]).to_owned();
+                let session = text(&p["sessionID"]).to_owned();
+                let messages = self
                     .open
-                    .get(text(&p["sessionID"]))
-                    .and_then(|o| {
-                        o.session
-                            .messages
-                            .iter()
-                            .find(|m| m["id"] == p["source"]["messageID"])
-                    })
-                    .and_then(|m| m["content"].as_array())
-                    .and_then(|parts| {
-                        parts
-                            .iter()
-                            .find(|v| v["name"] == "shell" && v["id"] == p["source"]["id"])
-                    })
-                    .and_then(|v| v["state"]["input"]["command"].as_str());
-                ask.detail = match patch {
-                    Some(patch) => format!("{}\n{patch}", list(&p["resources"])).into(),
-                    None if action == "shell" && command.is_some() => {
-                        command.unwrap_or_default().into()
-                    }
-                    None => list(&p["resources"]).into(),
+                    .get(&session)
+                    .map_or(&[][..], |o| o.session.messages.as_slice());
+                let command = shell_command(p, messages)
+                    .or_else(|| self.permission_details.get(&request)?.as_deref());
+                ask.request = request.as_str().into();
+                ask.blocked = action == "shell" && command.is_none();
+                ask.detail = if action == "shell" {
+                    command
+                        .unwrap_or("Command unavailable. Approval disabled.")
+                        .into()
+                } else if let Some(diff) = patch {
+                    format!("{}\n{diff}", list(&p["resources"])).into()
+                } else {
+                    list(&p["resources"]).into()
                 };
+                if ask.blocked && !self.permission_details.contains_key(&request) {
+                    self.permission_details.insert(request.clone(), None);
+                    let pending = p.clone();
+                    self.ask(
+                        move |api| {
+                            let page = api.data(&format!(
+                                "/api/session/{session}/message?limit={PAGE}&order=desc"
+                            ))?;
+                            Ok(shell_command(
+                                &pending,
+                                page.as_array().map_or(&[][..], Vec::as_slice),
+                            )
+                            .map(str::to_owned))
+                        },
+                        move |app, detail| {
+                            if let Some(slot) = app.permission_details.get_mut(&request) {
+                                *slot = detail;
+                                app.draw_asks();
+                                app.record();
+                            }
+                        },
+                    );
+                }
                 ask.why = text(&p["message"]).into();
                 ask.rule = list(&p["save"]).replace('\n', ", ").into();
             } else if let Some(form) = self.asks.form(id) {
@@ -1774,9 +2502,10 @@ impl App {
             });
         }
         ui.set_tabs(model_of(tabs));
+        ui.set_session_id(self.here.as_deref().unwrap_or_default().into());
         ui.set_nav(model_of(self.nav_rows()));
         ui.set_show_sessions(self.sessions_open);
-        self.draw_rows(&ui);
+        self.draw_rows(false);
         let fresh = self.here.as_ref().is_none_or(|id| {
             self.open
                 .get(id)
@@ -1821,6 +2550,12 @@ impl App {
     #[cfg(not(debug_assertions))]
     fn record(&self) {}
 
+    #[cfg(debug_assertions)]
+    pub fn active_position(&mut self, id: String, x: f32, y: f32) {
+        self.positions.insert(id, (x, y));
+        self.record();
+    }
+
     /// For the window test: what is shown, written where BREADCODE_STATE says.
     #[cfg(debug_assertions)]
     fn record(&self) {
@@ -1854,17 +2589,22 @@ impl App {
             "active": self.active_items().iter().map(|a| json!({"kind": a.kind.as_str(), "id": a.id.as_str(), "title": a.title.as_str(), "note": a.note.as_str()})).collect::<Vec<_>>(),
             "shell_output": self.shell_output,
             "sessions_open": self.sessions_open,
+            "leader":self.leader,
+            "positions":self.positions,
+            "decoded":self.pictures.len(),
             "following": ui.get_following(),
             "at_end": ui.get_at_end(),
             "nav": ui.get_nav().iter().map(|n| json!({"kind": n.kind.as_str(), "id": n.id.as_str(), "title": n.title.as_str()})).collect::<Vec<_>>(),
             "todos": ui.get_sidebar().todos.iter().map(|t| json!({"text": t.text.as_str(), "done": t.done})).collect::<Vec<_>>(),
             "files": ui.get_sidebar().files.iter().map(|f| json!({"path": f.id.as_str(), "text": f.text.as_str(), "note": f.note.as_str()})).collect::<Vec<_>>(),
             "diff_text": self.diff_text,
-            "aside_question": self.aside_question,
-            "aside_answer": self.aside_answer,
+            "aside_question": ui.get_aside_question().as_str(),
+            "aside_status": ui.get_aside_status().as_str(),
+            "aside_position": ui.get_aside_position().as_str(),
+            "aside_answer": self.shown_aside().map_or("", |a| a.answer.as_str()),
             "attached_names": ui.get_prompt().attached.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
             "config_picker": self.config.breadbin.picker,
-            "font": ui.global::<Theme>().get_font().to_string(),
+            "font": ui.global::<crate::Theme>().get_font().to_string(),
         });
         let _ = std::fs::write(path, state.to_string());
     }
@@ -1893,6 +2633,7 @@ impl App {
     }
 
     fn show_draft(&mut self) {
+        self.history_at = None;
         self.hide_suggestions();
         if let Some(ui) = self.ui.upgrade() {
             let key = self.here.clone().unwrap_or_default();
@@ -1915,37 +2656,70 @@ impl App {
             return;
         }
         self.keep_draft();
+        self.open_tab(id);
+    }
+
+    fn open_tab(&mut self, id: &str) {
+        self.close_drawer();
         if !self.tabs.iter().any(|t| t == id) {
             self.tabs.push(id.to_owned());
         }
         self.here = Some(id.to_owned());
         self.restored = true;
-        keep_tabs(&self.tabs);
-        self.unfolded.clear();
+        if let Err(e) = keep_tabs(&self.tabs) {
+            self.say(&format!("Could not save tabs: {e}"));
+        }
+        self.history_at = None;
         self.pictures.clear();
+        self.image_order.clear();
+        self.image_queue.clear();
+        self.zoom = None;
         self.rows.clear();
         self.model_rows.set_vec(Vec::new());
         self.chosen.clear();
         self.escaped = None;
         self.load(id);
+        self.restore_inbox(id);
+        self.sync_folder();
+        self.load_waiting();
         self.load_shells();
         self.draw();
         self.show_draft();
     }
 
     fn new_session(&mut self) {
+        self.close_drawer();
         self.restored = true;
         self.keep_draft();
         self.folder = self.folder_here();
         self.agent = self.agent_here();
         self.model = self.model_here();
         self.here = None;
+        self.pictures.clear();
+        self.image_order.clear();
+        self.image_queue.clear();
+        self.zoom = None;
         self.shells.clear();
         self.shell_open = None;
         self.rows.clear();
         self.model_rows.set_vec(Vec::new());
         self.draw();
         self.show_draft();
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.list.retain(|s| s["id"] != id);
+        self.sessions.retain(|s| s["id"] != id);
+        self.active.remove(id);
+        self.asks.permissions.retain(|p| p["sessionID"] != id);
+        self.asks.forms.retain(|p| p["sessionID"] != id);
+        if self.here.as_deref() == Some(id) {
+            self.pictures.clear();
+        }
+        self.close(id);
+        self.open.remove(id);
+        self.drafts.remove(id);
+        self.draft_files.remove(id);
     }
 
     fn close(&mut self, id: &str) {
@@ -1959,7 +2733,9 @@ impl App {
             return;
         };
         self.tabs.remove(at);
-        keep_tabs(&self.tabs);
+        if let Err(e) = keep_tabs(&self.tabs) {
+            self.say(&format!("Could not save tabs: {e}"));
+        }
         self.open.remove(id);
         if self.here.as_deref() == Some(id) {
             match self
@@ -2095,7 +2871,7 @@ impl App {
                 let draft = ui.get_draft();
                 if let Some(at) = draft.rfind('@') {
                     let next = format!("{}@{} ", &draft[..at], name);
-                    let end = next.chars().count() as i32;
+                    let end = next.len() as i32;
                     ui.set_draft(next.into());
                     ui.invoke_focus_prompt();
                     ui.invoke_set_cursor(end);
@@ -2115,7 +2891,12 @@ impl App {
     fn send(&mut self) {
         self.hide_suggestions();
         let Some(ui) = self.ui.upgrade() else { return };
-        let said = ui.get_draft().trim().to_owned();
+        let draft = ui.get_draft().to_string();
+        let said = draft.trim().to_owned();
+        let key = self.here.clone().unwrap_or_default();
+        if self.sending.contains(&key) {
+            return self.say("Still sending the previous message");
+        }
         if said.is_empty() && self.attached.is_empty() {
             return;
         }
@@ -2126,8 +2907,10 @@ impl App {
                 .and_then(|id| self.asks.form(id))
                 .cloned()
         {
-            ui.set_draft(SharedString::new());
             return self.answered(&form, Value::String(said));
+        }
+        if self.history.len() >= 200 {
+            self.history.remove(0);
         }
         self.history.push(said.clone());
         self.history_at = None;
@@ -2138,7 +2921,7 @@ impl App {
             let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
             if name == "btw" {
                 if args.trim().is_empty() {
-                    return self.entry("Ask a side question", "", Entry::Aside);
+                    return self.open_aside();
                 }
                 return self.ask_btw(args.trim());
             }
@@ -2161,8 +2944,9 @@ impl App {
         } else {
             (Then::Send, said)
         };
-        let files: Vec<Value> = std::mem::take(&mut self.attached)
-            .into_iter()
+        let attachments = std::mem::take(&mut self.attached);
+        let files: Vec<Value> = attachments
+            .iter()
             .map(|(uri, name)| json!({"uri": uri, "name": name}))
             .collect();
         let skill = matches!(&then.0, Then::Command(n) if !self.commands.iter().any(|c| c["name"] == n.as_str()));
@@ -2170,7 +2954,11 @@ impl App {
         let folder = self.folder_here();
         let agent = self.agent_here();
         let model = self.model_here();
-        self.ask(
+        self.sending.insert(key.clone());
+        let success_key = key.clone();
+        let created = std::sync::Arc::new(std::sync::OnceLock::new());
+        let retry = created.clone();
+        self.request(
             move |api| {
                 let id = match here {
                     Some(id) => id,
@@ -2180,7 +2968,13 @@ impl App {
                             body["model"] = model;
                         }
                         let made = api.post("/api/session", &body)?;
-                        text(&made["data"]["id"]).to_owned()
+                        let id = made["data"]["id"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| api::Error("Missing session ID".into()))?
+                            .to_owned();
+                        let _ = created.set(id.clone());
+                        id
                     }
                 };
                 let (kind, said) = then;
@@ -2202,14 +2996,15 @@ impl App {
                 };
                 Ok(id)
             },
-            |app, id| {
-                if app.here.is_none() {
-                    app.drafts.remove("");
-                    if let Some(ui) = app.ui.upgrade() {
-                        app.drafts.insert(id.clone(), ui.get_draft().into());
-                    }
+            move |app, id| {
+                app.sending.remove(&success_key);
+                if app.here.as_deref().unwrap_or_default() != success_key {
                     app.load_list();
-                    app.go(&id);
+                    return;
+                }
+                if app.here.is_none() {
+                    app.load_list();
+                    app.adopt_session(&id);
                 } else {
                     app.load(&id);
                 }
@@ -2217,8 +3012,42 @@ impl App {
                     ui.invoke_to_end();
                 }
             },
+            move |app, e| {
+                app.sending.remove(&key);
+                if app.here.as_deref().unwrap_or_default() == key {
+                    app.keep_draft();
+                }
+                let newer = app.drafts.entry(key.clone()).or_default();
+                if !newer.is_empty() {
+                    newer.insert(0, '\n');
+                }
+                newer.insert_str(0, &draft);
+                app.draft_files
+                    .entry(key.clone())
+                    .or_default()
+                    .splice(..0, attachments);
+                if app.here.as_deref().unwrap_or_default() == key {
+                    app.show_draft();
+                }
+                if let Some(id) = retry.get() {
+                    app.load_list();
+                    if app.here.is_none() {
+                        app.adopt_session(id);
+                    }
+                }
+                app.say(&format!("Send failed; draft restored: {}", e.0));
+                app.draw();
+            },
         );
         self.draw_prompt();
+    }
+
+    fn adopt_session(&mut self, id: &str) {
+        self.drafts.remove("");
+        self.draft_files.remove("");
+        self.here = Some(id.to_owned());
+        self.keep_draft();
+        self.open_tab(id);
     }
 
     fn reply(&mut self, decision: &str) {
@@ -2234,6 +3063,15 @@ impl App {
             text(&request["sessionID"]).to_owned(),
             text(&request["id"]).to_owned(),
         );
+        if decision != "reject"
+            && self.ui.upgrade().is_none_or(|ui| {
+                let shown = ui.get_ask();
+                shown.blocked || shown.request.as_str() != id
+            })
+        {
+            return self.say("Review the command before approving");
+        }
+        self.waiting_epoch += 1;
         // Gone at once, so that a second press cannot answer the next one.
         self.asks.answered(&id);
         let decision = decision.to_owned();
@@ -2282,14 +3120,19 @@ impl App {
     fn answered(&mut self, form: &Value, answer: Value) {
         let field = &form["fields"][self.chosen_field(form)];
         let answer = match (text(&field["type"]), answer) {
-            ("number" | "integer", Value::String(s)) => match s.parse::<f64>() {
-                Ok(n) if field["type"] == "integer" => json!(n as i64),
+            ("integer", Value::String(s)) => match s.trim().parse::<i64>() {
                 Ok(n) => json!(n),
-                Err(_) => return self.say("A number is wanted"),
+                Err(_) => return self.say("Enter a whole number in range"),
             },
-            ("boolean", Value::String(s)) => {
-                Value::Bool(matches!(s.to_lowercase().as_str(), "y" | "yes" | "true"))
-            }
+            ("number", Value::String(s)) => match s.trim().parse::<f64>() {
+                Ok(n) if n.is_finite() => json!(n),
+                _ => return self.say("Enter a finite number"),
+            },
+            ("boolean", Value::String(s)) => match s.trim().to_lowercase().as_str() {
+                "yes" | "true" | "y" => Value::Bool(true),
+                "no" | "false" | "n" => Value::Bool(false),
+                _ => return self.say("Enter yes or no"),
+            },
             ("multiselect", Value::String(s)) => json!([s]),
             (_, other) => other,
         };
@@ -2299,24 +3142,57 @@ impl App {
         let fields = form["fields"].as_array().cloned().unwrap_or_default();
         let id = text(&form["id"]).to_owned();
         if answers.len() < fields.len() {
+            if let Some(ui) = self.ui.upgrade() {
+                ui.set_draft(SharedString::new());
+            }
             self.drafts.insert(id, Value::from(answers).to_string());
             return self.draw_asks();
         }
-        self.drafts.remove(&id);
         let all: serde_json::Map<String, Value> = fields
             .iter()
             .zip(answers)
             .map(|(f, a)| (text(&f["key"]).to_owned(), a))
             .collect();
         let session = text(&form["sessionID"]).to_owned();
-        self.asks.answered(&id);
-        self.tell(move |api| {
-            api.post(
-                &format!("/api/session/{session}/form/{id}/reply"),
-                &json!({"answer": all}),
-            )
-        });
-        self.draw();
+        self.submit_form(session, id, Some(json!({"answer":all})));
+    }
+
+    fn submit_form(&mut self, session: String, id: String, body: Option<Value>) {
+        if !self.pending_forms.insert(id.clone()) {
+            return;
+        }
+        let path = format!("/api/session/{session}/form/{id}");
+        let failed = id.clone();
+        let typed = body
+            .as_ref()
+            .and_then(|_| self.ui.upgrade())
+            .map(|ui| ui.get_draft().to_string());
+        let here = self.here.clone();
+        self.request(
+            move |api| match body {
+                Some(b) => api.post(&format!("{path}/reply"), &b),
+                None => api.delete(&path),
+            },
+            move |app, _| {
+                app.pending_forms.remove(&id);
+                app.drafts.remove(&id);
+                app.waiting_epoch += 1;
+                app.asks.answered(&id);
+                if app.here == here
+                    && let Some(ui) = app.ui.upgrade()
+                    && typed.as_deref() == Some(ui.get_draft().as_str())
+                {
+                    ui.set_draft(SharedString::new());
+                }
+                app.draw();
+            },
+            move |app, e| {
+                app.pending_forms.remove(&failed);
+                app.say(&e.0);
+                app.load_waiting();
+                app.draw();
+            },
+        );
     }
 
     fn set_guard(&mut self, mode: &str) {
@@ -2501,29 +3377,34 @@ impl App {
         ui.set_items(model_of(items));
         ui.set_at(self.dialog.at as i32);
         ui.set_dialog_title(self.dialog.title.as_str().into());
+        if !self.dialog.kind.is_empty() && ui.get_dialog().is_empty() {
+            ui.set_toast(SharedString::new());
+        }
         ui.set_dialog(self.dialog.kind.into());
         ui.set_shell_output(self.shell_output.as_str().into());
-        ui.set_diff_text(self.diff_text.as_str().into());
-        ui.set_aside_question(self.aside_question.as_str().into());
-        ui.set_aside_answer(
-            StyledText::from_markdown(&self.aside_answer)
-                .unwrap_or_else(|_| StyledText::from_plain_text(&self.aside_answer)),
-        );
+        ui.set_diff_lines(model_of(diff_lines(&self.diff_text)));
+        if self.dialog.kind == "aside" {
+            self.draw_aside(&ui);
+        }
         self.record();
         match self.dialog.kind {
             "list" => ui.invoke_focus_dialog(),
-            "" => ui.invoke_focus_prompt(),
+            "" if !self.drawer_open() => ui.invoke_focus_prompt(),
             _ => ui.invoke_focus_keys(),
         }
     }
 
     fn shut(&mut self) {
+        self.zoom = None;
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_picture(slint::Image::default());
+        }
         self.dialog = Dialog::default();
         self.shell_open = None;
         self.shell_output.clear();
         self.diff_text.clear();
-        self.aside_question.clear();
-        self.aside_answer.clear();
+        self.aside_at = None;
+        self.aside_failed.clear();
         self.show_dialog();
     }
 
@@ -2555,8 +3436,19 @@ impl App {
                 }
             }
             Act::Jump(key) => {
-                self.unfolded.insert(key);
-                self.draw();
+                if let Some(index) = self
+                    .rows
+                    .iter()
+                    .position(|r| r.kind == "prompt" && r.key == key)
+                    && let Some(ui) = self.ui.upgrade()
+                {
+                    ui.invoke_jump(index as i32);
+                    #[cfg(debug_assertions)]
+                    slint::Timer::single_shot(Duration::from_millis(200), || {
+                        with(|app| app.record())
+                    });
+                    self.record();
+                }
             }
         }
     }
@@ -2564,15 +3456,21 @@ impl App {
     fn choose_model(&mut self, model: Value) {
         self.model = model.clone();
         if let Some(id) = self.here.clone() {
-            if let Some(info) = self.list.iter_mut().find(|s| s["id"] == id.as_str()) {
-                info["model"] = model.clone();
+            for info in self
+                .list
+                .iter_mut()
+                .chain(&mut self.sessions)
+                .filter(|s| s["id"] == id)
+            {
+                info["model"] = json!(model);
             }
-            self.tell(move |api| {
-                api.post(
-                    &format!("/api/session/{id}/model"),
-                    &json!({"model": model}),
-                )
-            });
+            if self
+                .selections
+                .send((format!("/api/session/{id}/model"), json!({"model":model})))
+                .is_err()
+            {
+                self.say("Selection worker unavailable");
+            }
         }
         self.draw();
     }
@@ -2580,15 +3478,21 @@ impl App {
     fn choose_agent(&mut self, agent: String) {
         self.agent = agent.clone();
         if let Some(id) = self.here.clone() {
-            if let Some(info) = self.list.iter_mut().find(|s| s["id"] == id.as_str()) {
-                info["agent"] = agent.clone().into();
+            for info in self
+                .list
+                .iter_mut()
+                .chain(&mut self.sessions)
+                .filter(|s| s["id"] == id)
+            {
+                info["agent"] = json!(agent);
             }
-            self.tell(move |api| {
-                api.post(
-                    &format!("/api/session/{id}/agent"),
-                    &json!({"agent": agent}),
-                )
-            });
+            if self
+                .selections
+                .send((format!("/api/session/{id}/agent"), json!({"agent":agent})))
+                .is_err()
+            {
+                self.say("Selection worker unavailable");
+            }
         }
         self.draw();
     }
@@ -2656,47 +3560,58 @@ impl App {
 
     /// Paste an image from the clipboard as an attachment.
     pub fn paste_image(&mut self) -> bool {
-        let Ok(out) = Command::new("timeout")
-            .args(["2", "wl-paste", "--no-newline", "--type", "image"])
-            .output()
-        else {
-            return false;
-        };
-        if !out.status.success() || out.stdout.is_empty() {
-            // Files copied in a file manager arrive as a list of URLs.
-            if let Ok(files) = Command::new("timeout")
-                .args(["2", "wl-paste", "--no-newline", "--type", "text/uri-list"])
-                .output()
-                && files.status.success()
-            {
-                let list = String::from_utf8_lossy(&files.stdout);
-                let paths = integrations::paths_in_list(&list);
-                for path in &paths {
-                    self.attach_path(path);
-                }
-                if !paths.is_empty() {
-                    self.say(&format!("{} files attached", paths.len()));
-                    return true;
-                }
-            }
+        let here = self.here.clone();
+        if !has_program("wl-paste") {
             return false;
         }
-        let (mime, ext) = match image::guess_format(&out.stdout) {
-            Ok(image::ImageFormat::Png) => ("image/png", "png"),
-            Ok(image::ImageFormat::Jpeg) => ("image/jpeg", "jpg"),
-            Ok(image::ImageFormat::WebP) => ("image/webp", "webp"),
-            Ok(image::ImageFormat::Gif) => ("image/gif", "gif"),
-            _ => return false,
-        };
-        if out.stdout.len() > 20_000_000 {
-            self.say("OpenCode accepts images up to 20 MB");
-            return true;
-        }
-        let uri = format!("data:{mime};base64,{}", BASE64_STANDARD.encode(&out.stdout));
-        self.attached
-            .push((uri, format!("clipboard-{}.{ext}", self.attached.len() + 1)));
-        self.draw_prompt();
-        self.record();
+        self.ask(
+            |_| {
+                if let Some(bytes) = clipboard("image")
+                    && let Ok(fmt) = image::guess_format(&bytes)
+                {
+                    if bytes.len() > 20_000_000 {
+                        return Err(api::Error("OpenCode accepts images up to 20 MB".into()));
+                    }
+                    return Ok(Paste::Image(
+                        format!(
+                            "data:{};base64,{}",
+                            fmt.to_mime_type(),
+                            BASE64_STANDARD.encode(bytes)
+                        ),
+                        fmt.extensions_str().first().copied().unwrap_or("img"),
+                    ));
+                }
+                if let Some(files) = clipboard("text/uri-list") {
+                    let paths = integrations::paths_in_list(&String::from_utf8_lossy(&files));
+                    if !paths.is_empty() {
+                        return Ok(Paste::Files(paths));
+                    }
+                }
+                Ok(Paste::Text)
+            },
+            move |app, result| {
+                if app.here != here || !app.dialog.kind.is_empty() {
+                    return;
+                }
+                match result {
+                    Paste::Image(uri, ext) => app
+                        .attached
+                        .push((uri, format!("clipboard-{}.{ext}", app.attached.len() + 1))),
+                    Paste::Files(paths) => {
+                        for path in paths {
+                            app.attach_path(&path);
+                        }
+                    }
+                    Paste::Text => {
+                        if let Some(ui) = app.ui.upgrade() {
+                            ui.invoke_paste_text();
+                        }
+                    }
+                }
+                app.draw_prompt();
+                app.record();
+            },
+        );
         true
     }
 
@@ -2742,7 +3657,7 @@ impl App {
                     _ => {
                         self.new_session();
                         self.folder = folder;
-                        self.load_catalogue();
+                        self.sync_folder();
                         self.draw();
                     }
                 }
@@ -2750,21 +3665,56 @@ impl App {
         }
     }
 
+    fn drawer_open(&self) -> bool {
+        (self.narrow && self.sessions_open) || (self.details_drawer && self.sidebar)
+    }
+
+    fn close_drawer(&mut self) {
+        if self.narrow {
+            self.sessions_open = false;
+        }
+        if self.details_drawer {
+            self.sidebar = false;
+        }
+    }
+
+    fn panel_changed(&mut self) {
+        self.hide_suggestions();
+        self.draw();
+        if let Some(ui) = self.ui.upgrade() {
+            if self.drawer_open() {
+                ui.invoke_focus_keys();
+            } else if self.dialog.kind.is_empty() {
+                ui.invoke_focus_prompt();
+            }
+        }
+    }
+
     /// Everything that can be asked for by name, pressed or typed.
     pub fn run(&mut self, what: &str, arg: &str) {
+        if self.leader && what != "resize" {
+            self.lead(false);
+        }
         match what {
             "resize" => {
+                if !self.details_drawer {
+                    self.wide_panels.0 = self.sidebar;
+                }
+                if !self.narrow {
+                    self.wide_panels.1 = self.sessions_open;
+                }
                 self.narrow = arg == "narrow";
-                self.sidebar = !self.narrow && self.config.window.details;
-                self.sessions_open = !self.narrow && self.config.window.sidebar;
-                self.draw();
+                self.details_drawer = arg != "wide";
+                self.sidebar = !self.details_drawer && self.wide_panels.0;
+                self.sessions_open = !self.narrow && self.wide_panels.1;
+                self.panel_changed();
             }
             "sessions-panel" => {
                 self.sessions_open = !self.sessions_open;
-                if self.sessions_open && self.narrow {
+                if self.sessions_open && self.details_drawer {
                     self.sidebar = false;
                 }
-                self.draw();
+                self.panel_changed();
             }
             "project" => {
                 if !self.collapsed.remove(arg) {
@@ -2773,51 +3723,45 @@ impl App {
                 self.draw();
             }
             "diff" => self.open_diff(arg),
+            "copy-diff" => self.copy(&self.diff_text.clone(), "Diff"),
+            "about" => {
+                self.dialog = Dialog {
+                    kind: "about",
+                    title: "About breadcode".into(),
+                    ..Dialog::default()
+                };
+                self.show_dialog();
+            }
             "add-todo" => self.entry("Add a todo", "", Entry::Todo),
-            "toggle-todo" => {
-                if let Some(id) = self.here.clone()
-                    && let Some(list) = self.todos.get_mut(&id)
-                    && let Some(t) = list.iter_mut().find(|t| t.id == arg)
-                {
+            "toggle-todo" => self.edit_todos(|list| {
+                if let Some(t) = list.iter_mut().find(|t| t.id == arg) {
                     t.done = !t.done;
-                    self.save_todos();
-                    self.draw();
                 }
-            }
-            "remove-todo" => {
-                if let Some(id) = self.here.clone()
-                    && let Some(list) = self.todos.get_mut(&id)
-                {
-                    list.retain(|t| t.id != arg);
-                    self.save_todos();
-                    self.draw();
-                }
-            }
+            }),
+            "remove-todo" => self.edit_todos(|list| list.retain(|t| t.id != arg)),
             "keep-note" => self.keep_last_reply(),
             "keep-clipboard" => {
                 if !self.config.breadpad.notes {
                     self.say("Keeping breadpad notes is switched off in config.toml");
-                } else if let Ok(out) = Command::new("timeout")
-                    .args(["2", "wl-paste", "--no-newline", "--type", "text/plain"])
-                    .output()
-                    && out.status.success()
-                {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    match integrations::keep_note(&text, "note") {
-                        Ok(_) => self.say("Kept the clipboard as a breadpad note"),
-                        Err(e) => self.say(&e),
-                    }
                 } else {
-                    self.say("The clipboard has no text to keep");
+                    self.ask(
+                        |_| {
+                            let bytes = clipboard("text/plain").ok_or_else(|| {
+                                api::Error("The clipboard has no text to keep".into())
+                            })?;
+                            integrations::keep_note(&String::from_utf8_lossy(&bytes), "note")
+                                .map_err(api::Error)
+                        },
+                        |app, _| app.say("Kept the clipboard as a breadpad note"),
+                    );
                 }
             }
-            "aside" => self.entry("Ask a side question", "", Entry::Aside),
+            "aside" => self.open_aside(),
+            "aside-older" => self.step_aside(false),
+            "aside-newer" => self.step_aside(true),
+            "aside-new" => self.entry("Ask a side question", "", Entry::Aside),
             "shell" => self.open_shell(arg),
             "subagent" => self.go(arg),
-            "show-active" => {
-                self.sidebar = true;
-                self.draw_sidebar();
-            }
             "toggle" => {
                 if !self.unfolded.remove(arg) {
                     self.unfolded.insert(arg.to_owned());
@@ -2827,8 +3771,11 @@ impl App {
             "link" if arg.starts_with("https://") || arg.starts_with("http://") => {
                 launch("xdg-open", &[arg])
             }
+            "thumbnail" => self.queue_image(arg),
             "picture" => {
-                let picture = self.picture(arg);
+                self.zoom = Some(arg.into());
+                self.queue_image(arg);
+                let picture = self.pictures.get(arg).cloned().unwrap_or_default();
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_picture(picture);
                 }
@@ -2850,7 +3797,7 @@ impl App {
             }
             "detail" => {
                 self.detail = (self.detail + 1) % 3;
-                self.unfolded.clear();
+                self.history_at = None;
                 self.draw();
                 self.say(
                     ["Steps folded together", "Every step", "Every step, opened"]
@@ -2903,9 +3850,12 @@ impl App {
                 self.close(&here);
             }
             "new" => self.new_session(),
-            "sidebar" => {
-                self.sidebar = !self.sidebar;
-                self.draw_sidebar();
+            "sidebar" | "show-active" => {
+                self.sidebar = what == "show-active" || !self.sidebar;
+                if self.sidebar && self.narrow {
+                    self.sessions_open = false;
+                }
+                self.panel_changed();
             }
             "sessions" => {
                 let all = self
@@ -2977,6 +3927,15 @@ impl App {
                 self.list_dialog("Skills", all);
             }
             "palette" => {
+                let leader = if self
+                    .ui
+                    .upgrade()
+                    .is_some_and(|ui| !ui.get_draft().is_empty())
+                {
+                    "Ctrl Shift X"
+                } else {
+                    "Ctrl X"
+                };
                 let mut all: Vec<(Item, Act)> = OWN
                     .iter()
                     .map(|c| {
@@ -2992,7 +3951,7 @@ impl App {
                         one.group = if c.letter == ' ' {
                             SharedString::new()
                         } else {
-                            format!("Ctrl X {}", c.letter.to_ascii_uppercase()).into()
+                            format!("{leader} {}", c.letter.to_ascii_uppercase()).into()
                         };
                         (one, Act::Run(c.what, String::new()))
                     })
@@ -3083,9 +4042,7 @@ impl App {
                         text(&form["sessionID"]).to_owned(),
                         text(&form["id"]).to_owned(),
                     );
-                    self.asks.answered(&id);
-                    self.tell(move |api| api.delete(&format!("/api/session/{session}/form/{id}")));
-                    self.draw();
+                    self.submit_form(session, id, None);
                 }
             }
             "dequeue" => {
@@ -3163,7 +4120,11 @@ impl App {
             "compact" => self.tell(move |api| api.post(&format!("{at}/compact"), &json!({}))),
             "fork" => self.ask(
                 move |api| api.post(&format!("{at}/fork"), &json!({})),
-                |app, made| {
+                move |app, made| {
+                    if app.here.as_ref() != Some(&id) {
+                        app.load_list();
+                        return app.say("Fork created in the session list");
+                    }
                     let id = text(&made["data"]["id"]).to_owned();
                     app.load_list();
                     app.go(&id);
@@ -3195,10 +4156,18 @@ impl App {
                         )
                     },
                     move |app, _| {
-                        if let Some(ui) = app.ui.upgrade() {
+                        if app.here.as_ref() == Some(&back_to)
+                            && let Some(ui) = app.ui.upgrade()
+                            && ui.get_draft().is_empty()
+                        {
                             ui.set_draft(said.as_str().into());
+                        } else {
+                            app.history.push(said);
+                            app.say("Undone prompt saved in history");
                         }
-                        app.load(&back_to);
+                        if app.open.contains_key(&back_to) {
+                            app.load(&back_to);
+                        }
                     },
                 );
             }
@@ -3226,7 +4195,7 @@ impl App {
         self.ask(
             move |api| api.delete(&at),
             move |app, _| {
-                app.close(&id);
+                app.forget(&id);
                 app.load_list();
             },
         );
@@ -3234,6 +4203,13 @@ impl App {
 
     fn lead(&mut self, on: bool) {
         self.leader = on;
+        self.leader_timeout.stop();
+        if on {
+            self.leader_timeout
+                .start(slint::TimerMode::SingleShot, Duration::from_secs(4), || {
+                    with(|app| app.lead(false))
+                });
+        }
         if let Some(ui) = self.ui.upgrade() {
             let hints: Vec<String> = OWN
                 .iter()
@@ -3245,6 +4221,7 @@ impl App {
             } else {
                 SharedString::new()
             });
+            self.record();
         }
     }
 
@@ -3259,6 +4236,21 @@ impl App {
             return false;
         }
         let letter = key.chars().next().unwrap_or(' ').to_ascii_lowercase();
+        if self.dialog.kind.is_empty() && self.drawer_open() {
+            if is(Key::Escape) {
+                self.close_drawer();
+                self.panel_changed();
+                return true;
+            }
+            // Tab, activation and scrolling belong to the drawer alone.
+            if self.leader && !matches!(letter, 'b' | 'i') {
+                self.lead(false);
+                return true;
+            }
+            if !(self.leader || control && letter == 'x') {
+                return false;
+            }
+        }
         if self.leader {
             self.lead(false);
             if let Some(n) = letter.to_digit(10).filter(|&n| n > 0) {
@@ -3275,6 +4267,27 @@ impl App {
                 self.shut();
                 return true;
             }
+            if matches!(self.dialog.kind, "shell" | "diff" | "aside" | "image") {
+                let by = if is(Key::PageUp) {
+                    -0.9
+                } else if is(Key::PageDown) {
+                    0.9
+                } else if is(Key::Home) {
+                    -1.0
+                } else if is(Key::End) {
+                    1.0
+                } else {
+                    0.0
+                };
+                if by != 0.0 {
+                    ui.invoke_dialog_page(by);
+                    return true;
+                }
+            }
+            if self.dialog.kind == "aside" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
+                self.step_aside(is(Key::RightArrow));
+                return true;
+            }
             if self.dialog.kind != "list" {
                 if self.dialog.kind == "guard" && (is(Key::LeftArrow) || is(Key::RightArrow)) {
                     self.set_guard(if is(Key::LeftArrow) {
@@ -3284,6 +4297,9 @@ impl App {
                     });
                     return true;
                 }
+                return false;
+            }
+            if !ui.get_search_focused() {
                 return false;
             }
             if let Some(entry) = self.dialog.entry.clone() {
@@ -3310,11 +4326,14 @@ impl App {
         }
 
         let empty = ui.get_draft().is_empty();
+        if !ui.get_prompt_focused() && (is(Key::Return) || key == " ") {
+            return false;
+        }
         if !self.suggestions.is_empty() && !control && !shift && !alt {
             let n = self.suggestions.len();
             if is(Key::Escape) {
                 self.hide_suggestions();
-                ui.set_draft(SharedString::new());
+                self.record();
                 return true;
             }
             if is(Key::UpArrow) || is(Key::DownArrow) {
@@ -3335,7 +4354,7 @@ impl App {
             .is_some();
         if control {
             match letter {
-                'x' if empty => self.lead(true),
+                'x' if empty || shift || self.drawer_open() => self.lead(true),
                 'p' => self.run("palette", ""),
                 'r' => self.run("rename", ""),
                 't' if shift => return false,
@@ -3364,7 +4383,7 @@ impl App {
             self.near(if is(Key::UpArrow) { -1 } else { 1 });
             return true;
         }
-        if is(Key::Backtab) || shift && is(Key::Tab) {
+        if alt && letter == 'a' {
             let all: Vec<String> = self
                 .primary()
                 .iter()
@@ -3377,7 +4396,7 @@ impl App {
             }
             return true;
         }
-        if asking && empty {
+        if asking && empty && ui.get_prompt_focused() {
             if is(Key::Return) {
                 if shift {
                     return true;
@@ -3390,7 +4409,8 @@ impl App {
                 return true;
             }
         }
-        if empty
+        if !asking
+            && (alt || (empty && !ui.get_ask().custom))
             && let Some(form) = self.here.as_ref().and_then(|id| self.asks.form(id))
             && let Some(n) = letter.to_digit(10).filter(|&n| n > 0)
             && let Some(choice) =
@@ -3440,24 +4460,45 @@ impl App {
             self.record();
             return true;
         }
-        if (is(Key::UpArrow) && (empty || self.history_at.is_some()))
+        if (is(Key::UpArrow)
+            && (empty || self.history_at.is_some() || !ui.get_draft().contains('\n')))
             || (is(Key::DownArrow) && self.history_at.is_some())
         {
             let count = self.history.len();
             if count == 0 {
                 return false;
             }
+            if self.history_at.is_none() {
+                self.history_draft = ui.get_draft().to_string();
+            }
             self.history_at = if is(Key::UpArrow) {
                 Some(self.history_at.map_or(0, |n| (n + 1).min(count - 1)))
             } else {
                 self.history_at.and_then(|n| n.checked_sub(1))
             };
-            let said = self.history_at.map_or("", |n| &self.history[count - 1 - n]);
+            let said = self.history_at.map_or(self.history_draft.as_str(), |n| {
+                &self.history[count - 1 - n]
+            });
             ui.set_draft(said.into());
+            ui.invoke_set_cursor(said.len() as i32);
+            self.record();
             return true;
         }
         false
     }
+}
+
+enum Paste {
+    Image(String, &'static str),
+    Files(Vec<std::path::PathBuf>),
+    Text,
+}
+fn clipboard(kind: &str) -> Option<Vec<u8>> {
+    let out = Command::new("timeout")
+        .args(["-k", "1", "2", "wl-paste", "--no-newline", "--type", kind])
+        .output()
+        .ok()?;
+    (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
 }
 
 fn options_of(field: &Value) -> Vec<(String, String, String)> {
@@ -3551,11 +4592,83 @@ fn todos_file() -> std::path::PathBuf {
     state_folder().join("todos.json")
 }
 
-fn load_todos() -> HashMap<String, Vec<TodoItem>> {
-    std::fs::read(todos_file())
-        .ok()
-        .and_then(|t| serde_json::from_slice(&t).ok())
-        .unwrap_or_default()
+fn save_state(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::DirBuilderExt};
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+type Todos = HashMap<String, Vec<TodoItem>>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Aside {
+    question: String,
+    answer: String,
+}
+
+type Asides = HashMap<String, Vec<Aside>>;
+
+fn asides_file() -> std::path::PathBuf {
+    tabs_file().with_file_name("btw.json")
+}
+
+fn read_state<T: serde::de::DeserializeOwned + Default>(
+    path: &std::path::Path,
+) -> std::io::Result<T> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Read, change and write under a lock, so that other windows are not undone.
+fn update_state<T: Serialize + serde::de::DeserializeOwned + Default>(
+    path: &std::path::Path,
+    edit: impl FnOnce(&mut T),
+) -> std::io::Result<T> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    // Atomic replacement changes the file inode. Lock the stable directory instead.
+    let lock = std::fs::File::open(folder)?;
+    lock.lock()?;
+    let mut state = read_state(path)?;
+    edit(&mut state);
+    save_state(
+        path,
+        &serde_json::to_vec(&state).map_err(std::io::Error::other)?,
+    )?;
+    Ok(state)
+}
+
+fn read_todos(path: &std::path::Path) -> std::io::Result<Todos> {
+    read_state(path)
+}
+
+fn update_todos(path: &std::path::Path, edit: impl FnOnce(&mut Todos)) -> std::io::Result<Todos> {
+    update_state(path, edit)
+}
+
+fn load_todos() -> (Todos, Option<String>) {
+    match read_todos(&todos_file()) {
+        Ok(todos) => (todos, None),
+        Err(e) => (
+            HashMap::new(),
+            Some(format!("Cannot read todos.json; saving disabled: {e}")),
+        ),
+    }
 }
 
 fn tabs_file() -> std::path::PathBuf {
@@ -3573,16 +4686,15 @@ fn kept_tabs() -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn keep_tabs(tabs: &[String]) {
+fn keep_tabs(tabs: &[String]) -> std::io::Result<()> {
     let path = tabs_file();
     let all = tabs.join("\n");
-    if std::fs::read_to_string(&path).is_ok_and(|had| had == all) {
-        return;
+    match std::fs::read_to_string(&path) {
+        Ok(had) if had == all => return Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    let _ = std::fs::write(path, all);
+    save_state(&path, all.as_bytes())
 }
 
 fn guard_say(mode: &str) -> &'static str {
@@ -3681,6 +4793,7 @@ const OWN: &[Own] = &[
         "",
     ),
     own("Show the changed files", "diff", 'd', "diff"),
+    own("About breadcode", "about", ' ', ""),
     own("Add a todo", "add-todo", ' ', ""),
     own("Ask a side question (/btw)", "aside", ' ', "btw"),
     own("Close tab", "close-here", 'w', ""),
@@ -3689,6 +4802,69 @@ const OWN: &[Own] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_headers_are_distinct_from_changes() {
+        let rows = diff_lines("file\n--- a\n+++ b\n@@ -1 +1 @@\n--- old\n+++ new\n equal");
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            [
+                "file", "context", "context", "hunk", "remove", "add", "context"
+            ]
+        );
+    }
+
+    #[test]
+    fn concurrent_todo_updates_preserve_other_windows_and_invalid_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("todos.json");
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    update_todos(path, |todos| {
+                        todos
+                            .entry((n % 2).to_string())
+                            .or_default()
+                            .push(TodoItem {
+                                id: n.to_string(),
+                                text: "task".into(),
+                                done: false,
+                            });
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        let saved = read_todos(&path).unwrap();
+        assert_eq!((saved["0"].len(), saved["1"].len()), (4, 4));
+        std::fs::write(&path, b"broken").unwrap();
+        assert!(update_todos(&path, |todos| todos.clear()).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"broken");
+    }
+
+    #[test]
+    fn refresh_bursts_collapse_to_one_retry() {
+        let mut requests = Refreshes::default();
+        assert!(requests.begin("shells"));
+        for _ in 0..100 {
+            assert!(!requests.begin("shells"));
+        }
+        assert!(requests.begin("list"));
+        assert!(!requests.finish("list"));
+        assert!(requests.finish("shells"));
+        assert!(requests.begin("shells"));
+        assert!(!requests.finish("shells"));
+    }
+    #[test]
+    fn command_requires_matching_source() {
+        let p = json!({"source":{"messageID":"m","id":"t"},"resources":["shell *"]});
+        assert_eq!(shell_command(&p, &[]), None);
+        let messages = [
+            json!({"id":"m","content":[{"name":"shell","id":"other","state":{"input":{"command":"wrong"}}},{"name":"shell","id":"t","state":{"input":{"command":"echo test"}}}]}),
+        ];
+        assert_eq!(shell_command(&p, &messages), Some("echo test"));
+    }
 
     #[test]
     fn resume_and_continue_switch_sessions() {
