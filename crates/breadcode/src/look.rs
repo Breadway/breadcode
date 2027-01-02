@@ -14,7 +14,8 @@ pub fn from_knead(window: &Main, all: &Value, use_font: bool) {
 }
 
 pub fn from_wallpaper(window: &Main) {
-    let Some(all) = bread_ui::look::palette_path().and_then(|path| bread_ui::look::read_palette(&path))
+    let Some(all) =
+        bread_ui::look::palette_path().and_then(|path| bread_ui::look::read_palette(&path))
     else {
         return;
     };
