@@ -737,6 +737,11 @@ impl App {
                     let known = |id: &String| app.sessions.iter().any(|s| s["id"] == id.as_str());
                     let asked = app.initial_session.take().filter(known);
                     let mut kept: Vec<String> = kept_tabs().into_iter().filter(known).collect();
+                    let saved_here = if asked.is_none() && resumed() {
+                        kept_here().filter(known)
+                    } else {
+                        None
+                    };
                     if kept.is_empty() {
                         kept = app
                             .list
@@ -746,7 +751,11 @@ impl App {
                             .collect();
                     }
                     app.tabs = kept.clone();
-                    if let Some(first) = asked.as_ref().or_else(|| kept.first()) {
+                    if let Some(first) = asked
+                        .as_ref()
+                        .or(saved_here.as_ref())
+                        .or_else(|| kept.first())
+                    {
                         app.go(first);
                     }
                 }
@@ -2666,7 +2675,7 @@ impl App {
         }
         self.here = Some(id.to_owned());
         self.restored = true;
-        if let Err(e) = keep_tabs(&self.tabs) {
+        if let Err(e) = keep_tabs(&self.tabs).and_then(|_| keep_here(Some(id))) {
             self.say(&format!("Could not save tabs: {e}"));
         }
         self.history_at = None;
@@ -2695,6 +2704,9 @@ impl App {
         self.agent = self.agent_here();
         self.model = self.model_here();
         self.here = None;
+        if let Err(e) = keep_here(None) {
+            self.say(&format!("Could not save tabs: {e}"));
+        }
         self.pictures.clear();
         self.image_order.clear();
         self.image_queue.clear();
@@ -4672,11 +4684,15 @@ fn load_todos() -> (Todos, Option<String>) {
 }
 
 fn tabs_file() -> std::path::PathBuf {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| std::path::PathBuf::from(home()).join(".local/state"));
-    base.join("breadcode/tabs")
+    state_folder().join("tabs")
+}
+
+fn here_file() -> std::path::PathBuf {
+    state_folder().join("here")
+}
+
+fn resumed() -> bool {
+    std::env::var_os("KNEAD_RESUME").is_some_and(|value| value == "1")
 }
 
 /// Which sessions were open. Only their ids are kept.
@@ -4684,6 +4700,31 @@ fn kept_tabs() -> Vec<String> {
     std::fs::read_to_string(tabs_file())
         .map(|all| all.lines().map(str::to_owned).collect())
         .unwrap_or_default()
+}
+
+fn kept_here_at(path: &std::path::Path) -> Option<String> {
+    let here = std::fs::read_to_string(path).ok()?;
+    let here = here.trim();
+    (!here.is_empty()).then(|| here.to_owned())
+}
+
+/// The session that was active, for crash recovery.
+fn kept_here() -> Option<String> {
+    kept_here_at(&here_file())
+}
+
+fn keep_here_at(path: &std::path::Path, here: Option<&str>) -> std::io::Result<()> {
+    let all = here.map(str::trim).unwrap_or("");
+    match std::fs::read_to_string(path) {
+        Ok(had) if had == all => return Ok(()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    save_state(path, all.as_bytes())
+}
+
+fn keep_here(here: Option<&str>) -> std::io::Result<()> {
+    keep_here_at(&here_file(), here)
 }
 
 fn keep_tabs(tabs: &[String]) -> std::io::Result<()> {
@@ -4841,6 +4882,17 @@ mod tests {
         std::fs::write(&path, b"broken").unwrap();
         assert!(update_todos(&path, |todos| todos.clear()).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"broken");
+    }
+
+    #[test]
+    fn the_active_session_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("breadcode/here");
+        assert_eq!(kept_here_at(&path), None);
+        keep_here_at(&path, Some("ses_1")).unwrap();
+        assert_eq!(kept_here_at(&path).as_deref(), Some("ses_1"));
+        keep_here_at(&path, None).unwrap();
+        assert_eq!(kept_here_at(&path), None);
     }
 
     #[test]
